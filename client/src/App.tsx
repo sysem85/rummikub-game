@@ -133,6 +133,7 @@ export const App: React.FC = () => {
     maxPlayers: number;
     turnTimeLimit: number;
     gameMode: GameMode;
+    allowHints: boolean;
   }) => {
     setBusy(true);
     setError(null);
@@ -144,6 +145,7 @@ export const App: React.FC = () => {
           maxPlayers: opts.maxPlayers,
           turnTimeLimit: opts.turnTimeLimit,
           gameMode: opts.gameMode,
+          allowHints: opts.allowHints,
         },
       });
       setBusy(false);

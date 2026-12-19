@@ -593,9 +593,11 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                 >
                   ↺ {t.resetTurn}
                 </button>
-                <button className="btn btn-primary btn-sm" onClick={handleHint}>
-                  💡 {t.hint}
-                </button>
+                {state.settings.allowHints !== false && (
+                  <button className="btn btn-primary btn-sm" onClick={handleHint}>
+                    💡 {t.hint}
+                  </button>
+                )}
               </>
             )}
             {selectedIds.length > 0 && (

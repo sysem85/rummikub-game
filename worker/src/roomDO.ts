@@ -55,7 +55,12 @@ export class RummikubRoom extends DurableObject {
   private initialized = false;
   private hostId = '';
   private status: RoomStatus = 'waiting';
-  private settings: RoomSettings = { maxPlayers: 4, turnTimeLimit: 60, gameMode: 'standard' };
+  private settings: RoomSettings = {
+    maxPlayers: 4,
+    turnTimeLimit: 60,
+    gameMode: 'standard',
+    allowHints: true,
+  };
   private players: PlayerPrivate[] = [];
   private pool: Tile[] = [];
   private table: TileSet[] = [];
@@ -222,6 +227,7 @@ export class RummikubRoom extends DurableObject {
           maxPlayers,
           turnTimeLimit: msg.settings?.turnTimeLimit ?? 60,
           gameMode,
+          allowHints: msg.settings?.allowHints !== false,
         };
         this.players = [
           {
@@ -312,6 +318,9 @@ export class RummikubRoom extends DurableObject {
         }
         if (typeof msg.settings?.turnTimeLimit === 'number') {
           this.settings.turnTimeLimit = Math.max(0, Math.min(300, msg.settings.turnTimeLimit));
+        }
+        if (typeof msg.settings?.allowHints === 'boolean') {
+          this.settings.allowHints = msg.settings.allowHints;
         }
         this.sendAck(ws, msg.reqId, { ok: true });
         this.broadcastState();

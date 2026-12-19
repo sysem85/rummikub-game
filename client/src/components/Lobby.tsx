@@ -23,6 +23,7 @@ interface LobbyProps {
     maxPlayers: number;
     turnTimeLimit: number;
     gameMode: GameMode;
+    allowHints: boolean;
   }) => void;
   onJoinRoom: (opts: { playerName: string; avatar: string; roomCode: string }) => void;
 }
@@ -51,6 +52,7 @@ export const Lobby: React.FC<LobbyProps> = ({
   const [maxPlayers, setMaxPlayers] = useState(4);
   const [onlineTimer, setOnlineTimer] = useState(60);
   const [onlineMode, setOnlineMode] = useState<GameMode>('standard');
+  const [allowHints, setAllowHints] = useState(true);
   const [roomCode, setRoomCode] = useState(initialRoomCode);
 
   const effectiveSingleMode: GameMode = aiCount >= 4 ? 'xp' : singleMode;
@@ -286,6 +288,26 @@ export const Lobby: React.FC<LobbyProps> = ({
             </div>
           </div>
 
+          <div className="field">
+            <label>{t.allowHints}</label>
+            <div className="pill-group">
+              <button
+                type="button"
+                className={`pill ${allowHints ? 'active' : ''}`}
+                onClick={() => setAllowHints(true)}
+              >
+                {t.hintsOn}
+              </button>
+              <button
+                type="button"
+                className={`pill ${!allowHints ? 'active' : ''}`}
+                onClick={() => setAllowHints(false)}
+              >
+                {t.hintsOff}
+              </button>
+            </div>
+          </div>
+
           <button
             className="btn btn-primary"
             style={{ width: '100%' }}
@@ -297,6 +319,7 @@ export const Lobby: React.FC<LobbyProps> = ({
                 maxPlayers,
                 turnTimeLimit: onlineTimer,
                 gameMode: effectiveOnlineMode,
+                allowHints,
               })
             }
           >

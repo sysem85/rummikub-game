@@ -39,6 +39,7 @@ export interface RoomSettings {
   maxPlayers: number; // 2-6
   turnTimeLimit: number; // seconds: 0 = unlimited, 60, 90, 120
   gameMode?: GameMode; // standard (106 tiles) or xp (160 tiles, 5-6 players)
+  allowHints?: boolean; // default true; host can disable hints in multiplayer
 }
 
 export interface RoundScoreEntry {

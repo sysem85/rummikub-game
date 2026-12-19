@@ -46,6 +46,9 @@ export const WaitingRoom: React.FC<WaitingRoomProps> = ({
           {state.settings.gameMode === 'xp' && (
             <span className="tag tag-host">✨ XP 160 牌</span>
           )}
+          {state.settings.allowHints === false && (
+            <span className="tag tag-ai">{t.hintsDisabledBadge}</span>
+          )}
         </h2>
 
         {error && <div className="error-banner">{error}</div>}
@@ -166,6 +169,26 @@ export const WaitingRoom: React.FC<WaitingRoomProps> = ({
                     {sec === 0 ? t.unlimited : `${sec}${t.seconds}`}
                   </button>
                 ))}
+              </div>
+            </div>
+
+            <div className="field">
+              <label>{t.allowHints}</label>
+              <div className="pill-group">
+                <button
+                  type="button"
+                  className={`pill ${state.settings.allowHints !== false ? 'active' : ''}`}
+                  onClick={() => onUpdateSettings({ allowHints: true })}
+                >
+                  {t.hintsOn}
+                </button>
+                <button
+                  type="button"
+                  className={`pill ${state.settings.allowHints === false ? 'active' : ''}`}
+                  onClick={() => onUpdateSettings({ allowHints: false })}
+                >
+                  {t.hintsOff}
+                </button>
               </div>
             </div>
 
