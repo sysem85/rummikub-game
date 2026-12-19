@@ -56,7 +56,12 @@ io.on('connection', (socket) => {
   socket.on(
     'room:create',
     (payload: CreateRoomPayload, cb?: (res: RoomActionResult) => void) => {
-      const res = rooms.createRoom(socket.id, payload?.playerName ?? 'Player', payload?.settings);
+      const res = rooms.createRoom(
+        socket.id,
+        payload?.playerName ?? 'Player',
+        payload?.settings,
+        payload?.avatar
+      );
       cb?.(res);
     }
   );
@@ -67,7 +72,8 @@ io.on('connection', (socket) => {
       const res = rooms.joinRoom(
         socket.id,
         payload?.roomCode ?? '',
-        payload?.playerName ?? 'Player'
+        payload?.playerName ?? 'Player',
+        payload?.avatar
       );
       cb?.(res);
     }
@@ -110,6 +116,10 @@ io.on('connection', (socket) => {
 
   socket.on('game:draw', (cb?: (res: RoomActionResult) => void) => {
     cb?.(rooms.drawTile(socket.id));
+  });
+
+  socket.on('game:emoji', (payload: { emoji: string }) => {
+    if (payload?.emoji) rooms.sendEmoji(socket.id, payload.emoji);
   });
 
   socket.on('room:leave', () => {

@@ -1,5 +1,6 @@
 import {
   AIDifficulty,
+  EmojiReactionEvent,
   GameStateSnapshot,
   INITIAL_HAND_SIZE,
   PlayerPrivate,
@@ -16,7 +17,11 @@ import {
   validateTurnCommit,
 } from '@rummikub/shared';
 
-const AI_NAMES = ['AI 阿明', 'AI 小美', 'AI 大師'];
+const AI_PROFILES = [
+  { name: 'AI 熊貓仔', avatar: '🐼' },
+  { name: 'AI 狐狸仔', avatar: '🦊' },
+  { name: 'AI 兔仔', avatar: '🐰' },
+];
 
 export class LocalSinglePlayerGame {
   private players: PlayerPrivate[] = [];
@@ -33,21 +38,26 @@ export class LocalSinglePlayerGame {
   private aiTimer?: ReturnType<typeof setTimeout>;
   private turnTimer?: ReturnType<typeof setTimeout>;
   private onUpdate: (snapshot: GameStateSnapshot) => void;
+  private onEmoji?: (ev: EmojiReactionEvent) => void;
 
   constructor(
     playerName: string,
+    avatar: string,
     aiCount: number,
     difficulty: AIDifficulty,
     turnTimeLimit: number,
-    onUpdate: (snapshot: GameStateSnapshot) => void
+    onUpdate: (snapshot: GameStateSnapshot) => void,
+    onEmoji?: (ev: EmojiReactionEvent) => void
   ) {
     this.turnTimeLimit = turnTimeLimit;
     this.onUpdate = onUpdate;
+    this.onEmoji = onEmoji;
 
     this.players = [
       {
         id: 'human',
         name: playerName.trim() || 'Player',
+        avatar: avatar || '🐼',
         isAI: false,
         tileCount: 0,
         hasInitialMeld: false,
@@ -58,9 +68,11 @@ export class LocalSinglePlayerGame {
     ];
 
     for (let i = 0; i < aiCount; i++) {
+      const prof = AI_PROFILES[i % AI_PROFILES.length];
       this.players.push({
         id: `ai-${i + 1}`,
-        name: AI_NAMES[i % AI_NAMES.length],
+        name: prof.name,
+        avatar: prof.avatar,
         isAI: true,
         aiDifficulty: difficulty,
         tileCount: 0,
@@ -111,6 +123,7 @@ export class LocalSinglePlayerGame {
       players: this.players.map((p) => ({
         id: p.id,
         name: p.name,
+        avatar: p.avatar,
         isAI: p.isAI,
         aiDifficulty: p.aiDifficulty,
         tileCount: p.hand.length,
@@ -166,12 +179,32 @@ export class LocalSinglePlayerGame {
         tilesPlayed,
         timestamp: Date.now(),
       };
+      if (tilesPlayed >= 3 && this.onEmoji) {
+        this.onEmoji({
+          id: `${Date.now()}-${ai.id}`,
+          playerId: ai.id,
+          playerName: ai.name,
+          avatar: ai.avatar,
+          emoji: tilesPlayed >= 5 ? '🔥' : '🌟',
+          timestamp: Date.now(),
+        });
+      }
       if (ai.hand.length === 0) {
         this.finishRound(ai.id, 'empty_hand');
         return;
       }
       this.advanceTurn();
     } else {
+      if (Math.random() < 0.35 && this.onEmoji) {
+        this.onEmoji({
+          id: `${Date.now()}-${ai.id}`,
+          playerId: ai.id,
+          playerName: ai.name,
+          avatar: ai.avatar,
+          emoji: '🤔',
+          timestamp: Date.now(),
+        });
+      }
       this.performDraw(ai, 'draw');
     }
   }

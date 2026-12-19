@@ -41,7 +41,13 @@ interface RoomInternal {
 }
 
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-const AI_NAMES = ['AI 阿明', 'AI 小美', 'AI 大師', 'AI 博士'];
+const AI_PROFILES = [
+  { name: 'AI 熊貓仔', avatar: '🐼' },
+  { name: 'AI 狐狸仔', avatar: '🦊' },
+  { name: 'AI 兔仔', avatar: '🐰' },
+  { name: 'AI 獅子王', avatar: '🦁' },
+];
+const ALLOWED_EMOJIS = new Set(['👏', '🎉', '😂', '😮', '🤔', '❤️', '🔥', '💪', '🌟', '🥳']);
 
 export class RoomManager {
   private rooms = new Map<string, RoomInternal>();
@@ -85,6 +91,7 @@ export class RoomManager {
       players: room.players.map((p) => ({
         id: p.id,
         name: p.name,
+        avatar: p.avatar,
         isAI: p.isAI,
         aiDifficulty: p.aiDifficulty,
         tileCount: p.hand.length,
@@ -116,7 +123,8 @@ export class RoomManager {
   createRoom(
     socketId: string,
     playerName: string,
-    settings?: Partial<RoomSettings>
+    settings?: Partial<RoomSettings>,
+    avatar?: string
   ): RoomActionResult {
     this.leaveRoom(socketId);
 
@@ -127,6 +135,7 @@ export class RoomManager {
     const host: PlayerPrivate = {
       id: playerId,
       name: trimmedName,
+      avatar: avatar || '🐼',
       isAI: false,
       tileCount: 0,
       hasInitialMeld: false,
@@ -161,7 +170,12 @@ export class RoomManager {
     return { ok: true, roomCode: code, playerId };
   }
 
-  joinRoom(socketId: string, rawCode: string, playerName: string): RoomActionResult {
+  joinRoom(
+    socketId: string,
+    rawCode: string,
+    playerName: string,
+    avatar?: string
+  ): RoomActionResult {
     const code = rawCode.trim().toUpperCase();
     const room = this.rooms.get(code);
     if (!room) {
@@ -182,6 +196,7 @@ export class RoomManager {
     room.players.push({
       id: playerId,
       name: trimmedName,
+      avatar: avatar || '🐰',
       isAI: false,
       tileCount: 0,
       hasInitialMeld: false,
@@ -224,11 +239,12 @@ export class RoomManager {
 
     const aiCount = room.players.filter((p) => p.isAI).length;
     const aiId = `ai-${this.generatePlayerId()}`;
-    const aiName = AI_NAMES[aiCount % AI_NAMES.length];
+    const profile = AI_PROFILES[aiCount % AI_PROFILES.length];
 
     room.players.push({
       id: aiId,
-      name: aiName,
+      name: profile.name,
+      avatar: profile.avatar,
       isAI: true,
       aiDifficulty: difficulty,
       tileCount: 0,
@@ -490,6 +506,32 @@ export class RoomManager {
     };
 
     this.broadcastState(room);
+  }
+
+  sendEmoji(socketId: string, emoji: string): void {
+    const ctx = this.getContext(socketId);
+    if (!ctx) return;
+    if (!ALLOWED_EMOJIS.has(emoji)) return;
+    const { room, playerId } = ctx;
+    const sender = room.players.find((p) => p.id === playerId);
+    if (!sender) return;
+
+    const payload = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      playerId: sender.id,
+      playerName: sender.name,
+      avatar: sender.avatar,
+      emoji,
+      timestamp: Date.now(),
+    };
+
+    for (const p of room.players) {
+      if (p.isAI) continue;
+      const targetSocket = room.socketByPlayerId.get(p.id);
+      if (targetSocket) {
+        this.io.to(targetSocket).emit('game:emoji', payload);
+      }
+    }
   }
 
   leaveRoom(socketId: string): void {

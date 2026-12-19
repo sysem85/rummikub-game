@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  EmojiReactionEvent,
   GameStateSnapshot,
   INITIAL_MELD_MIN_POINTS,
   Tile,
@@ -12,11 +13,21 @@ import {
   validateTurnCommit,
 } from '@rummikub/shared';
 import { Lang, translations } from '../i18n';
+import { soundFX } from '../utils/sound';
+import { ConfettiOverlay } from './ConfettiOverlay';
 import { TileView } from './TileView';
+
+const QUICK_EMOJIS = ['👏', '🎉', '😂', '😮', '🤔', '❤️', '🔥', '💪'];
+
+interface FloatingEmojiItem extends EmojiReactionEvent {
+  leftPercent: number;
+}
 
 interface GameBoardProps {
   lang: Lang;
   state: GameStateSnapshot;
+  floatingEmojis: FloatingEmojiItem[];
+  onSendEmoji: (emoji: string) => void;
   onCommitTurn: (table: TileSet[], hand: Tile[]) => Promise<string | null> | string | null;
   onDrawTile: () => void;
 }
@@ -24,6 +35,8 @@ interface GameBoardProps {
 export const GameBoard: React.FC<GameBoardProps> = ({
   lang,
   state,
+  floatingEmojis,
+  onSendEmoji,
   onCommitTurn,
   onDrawTile,
 }) => {
@@ -37,17 +50,67 @@ export const GameBoard: React.FC<GameBoardProps> = ({
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [feedback, setFeedback] = useState<{ type: 'error' | 'info'; text: string } | null>(null);
   const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
+  const [celebrating, setCelebrating] = useState(false);
 
-  // Track which tile IDs started in my hand at the beginning of this turn
-  const initialHandIdSet = useMemo(() => new Set(state.myHand.map((tile) => tile.id)), [state.myHand]);
+  // Track newly added tile IDs for bouncy entrance animations
+  const [popTileIds, setPopTileIds] = useState<Set<string>>(new Set());
+  const [drawnTileIds, setDrawnTileIds] = useState<Set<string>>(new Set());
+  const prevServerTableIdsRef = useRef<Set<string>>(new Set());
+  const prevServerHandIdsRef = useRef<Set<string>>(new Set());
 
-  // Sync draft whenever server/local turn state updates
+  const initialHandIdSet = useMemo(
+    () => new Set(state.myHand.map((tile) => tile.id)),
+    [state.myHand]
+  );
+
+  // Sync draft & detect newly played / newly drawn tiles for animations
   useEffect(() => {
+    const curTableIds = new Set(state.table.flatMap((s) => s.tiles.map((tile) => tile.id)));
+    const curHandIds = new Set(state.myHand.map((tile) => tile.id));
+
+    const newlyPlayed = new Set<string>();
+    if (prevServerTableIdsRef.current.size > 0 || state.turnNumber > 1) {
+      for (const id of curTableIds) {
+        if (!prevServerTableIdsRef.current.has(id)) newlyPlayed.add(id);
+      }
+    }
+
+    const newlyDrawn = new Set<string>();
+    if (prevServerHandIdsRef.current.size > 0) {
+      for (const id of curHandIds) {
+        if (!prevServerHandIdsRef.current.has(id)) newlyDrawn.add(id);
+      }
+    }
+
+    if (newlyPlayed.size > 0) {
+      setPopTileIds(newlyPlayed);
+      soundFX.place();
+      setTimeout(() => setPopTileIds(new Set()), 600);
+    }
+    if (newlyDrawn.size > 0) {
+      setDrawnTileIds(newlyDrawn);
+      soundFX.draw();
+      setTimeout(() => setDrawnTileIds(new Set()), 800);
+    }
+
+    prevServerTableIdsRef.current = curTableIds;
+    prevServerHandIdsRef.current = curHandIds;
+
     setDraftTable(state.table.map((s) => ({ id: s.id, tiles: [...s.tiles] })));
     setDraftHand([...state.myHand]);
     setSelectedIds([]);
     setFeedback(null);
   }, [state.turnNumber, state.table, state.myHand]);
+
+  // Trigger confetti & fanfare on victory
+  useEffect(() => {
+    if (state.status === 'finished') {
+      setCelebrating(true);
+      soundFX.celebrate();
+      const timer = setTimeout(() => setCelebrating(false), 3200);
+      return () => clearTimeout(timer);
+    }
+  }, [state.status]);
 
   // Countdown timer display
   useEffect(() => {
@@ -73,7 +136,11 @@ export const GameBoard: React.FC<GameBoardProps> = ({
     return draftHand.length !== state.myHand.length || draftTable.length !== state.table.length;
   }, [draftHand.length, state.myHand.length, draftTable.length, state.table.length]);
 
-  // Helper: remove a list of tile IDs from wherever they currently are (hand or table)
+  const triggerLocalPop = (ids: string[]) => {
+    setPopTileIds(new Set(ids));
+    setTimeout(() => setPopTileIds(new Set()), 500);
+  };
+
   const extractTiles = (
     idsToMove: string[],
     curTable: TileSet[],
@@ -108,11 +175,12 @@ export const GameBoard: React.FC<GameBoardProps> = ({
 
   const toggleSelect = (tileId: string, isOnTable: boolean) => {
     if (!isMyTurn) return;
-    // Before initial meld, cannot move tiles that started on the table
     if (isOnTable && !me?.hasInitialMeld && !initialHandIdSet.has(tileId)) {
+      soundFX.error();
       setFeedback({ type: 'error', text: t.errors.INITIAL_MELD_TOUCHED_TABLE });
       return;
     }
+    soundFX.pop();
     setFeedback(null);
     setSelectedIds((prev) =>
       prev.includes(tileId) ? prev.filter((id) => id !== tileId) : [...prev, tileId]
@@ -129,17 +197,19 @@ export const GameBoard: React.FC<GameBoardProps> = ({
     setDraftHand(nextHand);
     setSelectedIds([]);
     setFeedback(null);
+    soundFX.place();
+    triggerLocalPop(moved.map((m) => m.id));
   };
 
   const moveIdsToSet = (ids: string[], targetSetId: string) => {
     if (!isMyTurn || ids.length === 0) return;
-    // Before initial meld, forbid adding to an existing set that contains original table tiles
     const targetSet = draftTable.find((s) => s.id === targetSetId);
     if (
       targetSet &&
       !me?.hasInitialMeld &&
       targetSet.tiles.some((tile) => !initialHandIdSet.has(tile.id))
     ) {
+      soundFX.error();
       setFeedback({ type: 'error', text: t.errors.INITIAL_MELD_TOUCHED_TABLE });
       return;
     }
@@ -157,7 +227,6 @@ export const GameBoard: React.FC<GameBoardProps> = ({
       };
     });
 
-    // If all tiles of targetSet were moved into itself, recreate it
     if (!updatedTable.some((s) => s.id === targetSetId)) {
       const check = validateSet(moved);
       updatedTable.push({
@@ -170,12 +239,15 @@ export const GameBoard: React.FC<GameBoardProps> = ({
     setDraftHand(nextHand);
     setSelectedIds([]);
     setFeedback(null);
+    soundFX.place();
+    triggerLocalPop(moved.map((m) => m.id));
   };
 
   const moveIdsToRack = (ids: string[]) => {
     if (!isMyTurn || ids.length === 0) return;
     const returnable = ids.filter((id) => initialHandIdSet.has(id));
     if (returnable.length === 0) {
+      soundFX.error();
       setFeedback({ type: 'error', text: t.errors.TABLE_TILE_RETURNED });
       return;
     }
@@ -184,9 +256,9 @@ export const GameBoard: React.FC<GameBoardProps> = ({
     setDraftHand([...nextHand, ...moved]);
     setSelectedIds([]);
     setFeedback(null);
+    soundFX.pop();
   };
 
-  // Drag & Drop handlers
   const handleDragStart = (e: React.DragEvent, tileId: string, isOnTable: boolean) => {
     if (!isMyTurn) {
       e.preventDefault();
@@ -194,6 +266,7 @@ export const GameBoard: React.FC<GameBoardProps> = ({
     }
     if (isOnTable && !me?.hasInitialMeld && !initialHandIdSet.has(tileId)) {
       e.preventDefault();
+      soundFX.error();
       setFeedback({ type: 'error', text: t.errors.INITIAL_MELD_TOUCHED_TABLE });
       return;
     }
@@ -213,6 +286,7 @@ export const GameBoard: React.FC<GameBoardProps> = ({
   };
 
   const handleResetTurn = () => {
+    soundFX.pop();
     setDraftTable(state.table.map((s) => ({ id: s.id, tiles: [...s.tiles] })));
     setDraftHand([...state.myHand]);
     setSelectedIds([]);
@@ -223,28 +297,41 @@ export const GameBoard: React.FC<GameBoardProps> = ({
     if (!isMyTurn || !me) return;
     const hint = findHintMove(state.table, state.myHand, me.hasInitialMeld);
     if (hint.action === 'play' && hint.newTable && hint.newHand) {
+      soundFX.place();
       setDraftTable(hint.newTable);
       setDraftHand(hint.newHand);
       setSelectedIds([]);
-      setFeedback({ type: 'info', text: t.hintApplied });
+      setFeedback({ type: 'info', text: `💡 ${t.hintApplied}` });
+      const newHandSet = new Set(hint.newHand.map((tile) => tile.id));
+      triggerLocalPop(state.myHand.filter((tile) => !newHandSet.has(tile.id)).map((tile) => tile.id));
     } else {
-      setFeedback({ type: 'info', text: t.hintNoMove });
+      soundFX.pop();
+      setFeedback({ type: 'info', text: `🤔 ${t.hintNoMove}` });
     }
   };
 
   const handleConfirmPlay = async () => {
     if (!isMyTurn || !validation) return;
     if (!validation.valid) {
+      soundFX.error();
       const code = validation.errorCode;
-      const msg =
-        (code && t.errors[code as keyof typeof t.errors]) || t.errors.INVALID_SET;
+      const msg = (code && t.errors[code as keyof typeof t.errors]) || t.errors.INVALID_SET;
       setFeedback({ type: 'error', text: msg });
       return;
     }
+    const wasFirstMeld = me && !me.hasInitialMeld;
     const err = await onCommitTurn(draftTable, draftHand);
     if (err) {
+      soundFX.error();
       const msg = t.errors[err as keyof typeof t.errors] || err;
       setFeedback({ type: 'error', text: msg });
+    } else if (wasFirstMeld) {
+      soundFX.celebrate();
+      setCelebrating(true);
+      setFeedback({ type: 'info', text: t.meldCelebrate });
+      setTimeout(() => setCelebrating(false), 2400);
+    } else {
+      soundFX.place();
     }
   };
 
@@ -252,29 +339,48 @@ export const GameBoard: React.FC<GameBoardProps> = ({
     const act = state.lastAction;
     if (!act) return null;
     if (act.type === 'play') {
-      return `${act.playerName} ${t.playedTiles} ${act.tilesPlayed ?? 0} ${t.tilesUnit}`;
+      return `✨ ${act.playerName} ${t.playedTiles} ${act.tilesPlayed ?? 0} ${t.tilesUnit}`;
     }
-    if (act.type === 'draw') return `${act.playerName} ${t.drewTile}`;
-    if (act.type === 'timeout') return `${act.playerName} ${t.timedOut}`;
-    if (act.type === 'win') return `${act.playerName} ${t.wonGame}`;
+    if (act.type === 'draw') return `🃏 ${act.playerName} ${t.drewTile}`;
+    if (act.type === 'timeout') return `⏰ ${act.playerName} ${t.timedOut}`;
+    if (act.type === 'win') return `🏆 ${act.playerName} ${t.wonGame}`;
     return null;
   }, [state.lastAction, t]);
 
   return (
     <div className="game-shell">
+      <ConfettiOverlay active={celebrating} />
+
+      {/* Floating Emoji Reactions Layer */}
+      <div className="floating-emoji-layer" aria-live="polite">
+        {floatingEmojis.map((item) => (
+          <div
+            key={item.id}
+            className="floating-emoji-bubble"
+            style={{ left: `${item.leftPercent}%` }}
+          >
+            <span className="floating-emoji-icon">{item.emoji}</span>
+            <span className="floating-emoji-sender">
+              {item.avatar} {item.playerName}
+            </span>
+          </div>
+        ))}
+      </div>
+
       {/* Players Strip */}
       <div className="players-strip">
         {state.players.map((p, idx) => {
           const isTurn = idx === state.currentTurnIndex && state.status === 'playing';
           return (
             <div key={p.id} className={`seat-card ${isTurn ? 'active-turn' : ''}`}>
-              <div className="seat-avatar">{p.isAI ? '🤖' : p.name.slice(0, 1).toUpperCase()}</div>
+              {isTurn && p.isAI && <span className="thinking-bubble">{t.aiThinking}</span>}
+              <div className="seat-avatar">{p.avatar || (p.isAI ? '🐼' : '🐰')}</div>
               <div className="seat-meta">
                 <span className="seat-name">
-                  {p.name} {p.id === state.myPlayerId ? '(You)' : ''}
+                  {p.name} {p.id === state.myPlayerId ? '⭐' : ''}
                 </span>
                 <span className="seat-sub">
-                  🎴 {p.tileCount} {t.tilesUnit} · {p.hasInitialMeld ? '✓' : '🔒'} · {p.score}pt
+                  🎴 {p.tileCount} {t.tilesUnit} · {p.hasInitialMeld ? '🔓' : '🔒'} · {p.score}pt
                 </span>
               </div>
             </div>
@@ -282,18 +388,18 @@ export const GameBoard: React.FC<GameBoardProps> = ({
         })}
       </div>
 
-      {/* Status Bar */}
+      {/* Status Bar + Quick Emoji Bar */}
       <div className="status-bar">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           <span className={`status-pill ${isMyTurn ? 'ok' : ''}`}>
-            {isMyTurn ? `★ ${t.yourTurn}` : `${t.playerTurn} ${currentPlayer?.name ?? ''}`}
+            {isMyTurn ? `🌟 ${t.yourTurn}` : `${t.playerTurn} ${currentPlayer?.name ?? ''}`}
           </span>
           <span className="status-pill">
             🃏 {t.poolLeft}: {state.poolCount}
           </span>
           {me && (
             <span className={`status-pill ${me.hasInitialMeld ? 'ok' : 'warn'}`}>
-              {me.hasInitialMeld ? `✓ ${t.melded}` : `🔒 ${t.notMelded}`}
+              {me.hasInitialMeld ? `🔓 ${t.melded}` : `🔒 ${t.notMelded}`}
             </span>
           )}
           {isMyTurn && me && !me.hasInitialMeld && typeof validation?.meldPoints === 'number' && (
@@ -302,19 +408,39 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                 validation.meldPoints >= INITIAL_MELD_MIN_POINTS ? 'ok' : 'warn'
               }`}
             >
-              {t.meldProgress}: {validation.meldPoints} / {INITIAL_MELD_MIN_POINTS}
+              ⭐ {t.meldProgress}: {validation.meldPoints} / {INITIAL_MELD_MIN_POINTS}
             </span>
           )}
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-          {lastActionText && <span style={{ color: '#cbd5e1', fontSize: '0.86rem' }}>{lastActionText}</span>}
+          {lastActionText && (
+            <span style={{ color: '#fef9c3', fontSize: '0.88rem', fontWeight: 700 }}>
+              {lastActionText}
+            </span>
+          )}
           {secondsLeft !== null && (
             <span className={`status-pill ${secondsLeft <= 15 ? 'danger' : 'warn'}`}>
               ⏱ {secondsLeft}
               {t.seconds}
             </span>
           )}
+          <div className="emoji-bar" aria-label="Emoji Reactions">
+            {QUICK_EMOJIS.map((em) => (
+              <button
+                key={em}
+                type="button"
+                className="emoji-btn"
+                onClick={() => {
+                  soundFX.emoji();
+                  onSendEmoji(em);
+                }}
+                title={em}
+              >
+                {em}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
@@ -322,16 +448,15 @@ export const GameBoard: React.FC<GameBoardProps> = ({
         <div
           style={{
             margin: '10px 20px 0',
-            padding: '9px 14px',
-            borderRadius: 10,
-            fontSize: '0.9rem',
+            padding: '10px 16px',
+            borderRadius: 16,
+            fontSize: '0.94rem',
+            fontWeight: 700,
             background:
-              feedback.type === 'error' ? 'rgba(239,68,68,0.22)' : 'rgba(234,179,8,0.2)',
+              feedback.type === 'error' ? 'rgba(244,63,94,0.32)' : 'rgba(253,224,71,0.28)',
             border:
-              feedback.type === 'error'
-                ? '1px solid rgba(239,68,68,0.55)'
-                : '1px solid rgba(234,179,8,0.55)',
-            color: feedback.type === 'error' ? '#fee2e2' : '#fef08a',
+              feedback.type === 'error' ? '2px solid #fda4af' : '2px solid #fde047',
+            color: '#fff',
           }}
         >
           {feedback.text}
@@ -351,9 +476,7 @@ export const GameBoard: React.FC<GameBoardProps> = ({
           if (ids.length > 0) moveIdsToNewSet(ids);
         }}
       >
-        {draftTable.length === 0 && (
-          <div className="table-empty">{t.tableEmpty}</div>
-        )}
+        {draftTable.length === 0 && <div className="table-empty">🌈 {t.tableEmpty}</div>}
 
         {draftTable.map((set) => {
           const check = validateSet(set.tiles);
@@ -390,10 +513,10 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                   selected={selectedIds.includes(tile.id)}
                   fromHand={initialHandIdSet.has(tile.id)}
                   draggable={isMyTurn}
+                  anim={popTileIds.has(tile.id) ? 'pop' : null}
                   onClick={(e) => {
                     e.stopPropagation();
                     if (isMyTurn && selectedIds.length > 0 && !selectedIds.includes(tile.id)) {
-                      // Clicking a set while holding selected tiles appends them unless clicking an already-table tile to add to selection
                       moveIdsToSet(selectedIds, set.id);
                     } else {
                       toggleSelect(tile.id, true);
@@ -423,12 +546,12 @@ export const GameBoard: React.FC<GameBoardProps> = ({
               if (ids.length > 0) moveIdsToNewSet(ids);
             }}
           >
-            {t.newSetZone}
+            ✨ {t.newSetZone}
           </div>
         )}
       </div>
 
-      {/* Wooden Rack & Action Controls */}
+      {/* Warm Wooden Toy Rack & Controls */}
       <div
         className="rack-wrapper"
         onDragOver={(e) => {
@@ -445,13 +568,19 @@ export const GameBoard: React.FC<GameBoardProps> = ({
           <div className="controls-group">
             <button
               className="btn btn-secondary btn-sm"
-              onClick={() => setDraftHand((h) => sortHandByNumber(h))}
+              onClick={() => {
+                soundFX.pop();
+                setDraftHand((h) => sortHandByNumber(h));
+              }}
             >
-              123 {t.sort123}
+              🔢 {t.sort123}
             </button>
             <button
               className="btn btn-secondary btn-sm"
-              onClick={() => setDraftHand((h) => sortHandByColor(h))}
+              onClick={() => {
+                soundFX.pop();
+                setDraftHand((h) => sortHandByColor(h));
+              }}
             >
               🎨 {t.sortColor}
             </button>
@@ -464,7 +593,7 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                 >
                   ↺ {t.resetTurn}
                 </button>
-                <button className="btn btn-secondary btn-sm" onClick={handleHint}>
+                <button className="btn btn-primary btn-sm" onClick={handleHint}>
                   💡 {t.hint}
                 </button>
               </>
@@ -472,7 +601,7 @@ export const GameBoard: React.FC<GameBoardProps> = ({
             {selectedIds.length > 0 && (
               <>
                 <span className="status-pill warn">
-                  {t.selectedCount}: {selectedIds.length}
+                  ✨ {t.selectedCount}: {selectedIds.length}
                 </span>
                 <button
                   className="btn btn-secondary btn-sm"
@@ -494,7 +623,10 @@ export const GameBoard: React.FC<GameBoardProps> = ({
             <button
               className="btn btn-secondary"
               disabled={!isMyTurn}
-              onClick={onDrawTile}
+              onClick={() => {
+                soundFX.draw();
+                onDrawTile();
+              }}
             >
               🃏 {state.poolCount > 0 ? t.drawTile : t.passTurn}
             </button>
@@ -503,7 +635,7 @@ export const GameBoard: React.FC<GameBoardProps> = ({
               disabled={!isMyTurn || !validation?.valid}
               onClick={handleConfirmPlay}
             >
-              ✓ {t.endTurn}
+              🚀 {t.endTurn}
             </button>
           </div>
         </div>
@@ -515,13 +647,14 @@ export const GameBoard: React.FC<GameBoardProps> = ({
               tile={tile}
               selected={selectedIds.includes(tile.id)}
               draggable={isMyTurn}
+              anim={drawnTileIds.has(tile.id) ? 'draw' : null}
               onClick={() => toggleSelect(tile.id, false)}
               onDragStart={(e) => handleDragStart(e, tile.id, false)}
             />
           ))}
         </div>
 
-        <div className="hint-text">{t.selectTip}</div>
+        <div className="hint-text">💡 {t.selectTip}</div>
       </div>
     </div>
   );

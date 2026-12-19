@@ -1,6 +1,7 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   AIDifficulty,
+  EmojiReactionEvent,
   GameStateSnapshot,
   RoomActionResult,
   RoomSettings,
@@ -15,13 +16,20 @@ import { WaitingRoom } from './components/WaitingRoom';
 import { Lang, translations } from './i18n';
 import { getSocket } from './socket';
 import { LocalSinglePlayerGame } from './utils/localGame';
+import { soundFX } from './utils/sound';
+
+interface FloatingEmojiItem extends EmojiReactionEvent {
+  leftPercent: number;
+}
 
 export const App: React.FC = () => {
   const [lang, setLang] = useState<Lang>(
     () => (localStorage.getItem('rummikub_lang') as Lang) || 'zh'
   );
+  const [soundOn, setSoundOn] = useState<boolean>(() => soundFX.enabled);
   const [mode, setMode] = useState<'lobby' | 'solo' | 'online'>('lobby');
   const [gameState, setGameState] = useState<GameStateSnapshot | null>(null);
+  const [floatingEmojis, setFloatingEmojis] = useState<FloatingEmojiItem[]>([]);
   const [showRules, setShowRules] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -33,10 +41,28 @@ export const App: React.FC = () => {
 
   const t = translations[lang];
 
+  const pushFloatingEmoji = useCallback((ev: EmojiReactionEvent) => {
+    const item: FloatingEmojiItem = {
+      ...ev,
+      leftPercent: 18 + Math.floor(Math.random() * 64),
+    };
+    setFloatingEmojis((prev) => [...prev.slice(-10), item]);
+    setTimeout(() => {
+      setFloatingEmojis((prev) => prev.filter((x) => x.id !== item.id));
+    }, 2300);
+  }, []);
+
   const toggleLang = () => {
     const next: Lang = lang === 'zh' ? 'en' : 'zh';
     setLang(next);
     localStorage.setItem('rummikub_lang', next);
+  };
+
+  const toggleSound = () => {
+    const next = !soundOn;
+    setSoundOn(next);
+    soundFX.setEnabled(next);
+    if (next) soundFX.pop();
   };
 
   useEffect(() => {
@@ -49,19 +75,26 @@ export const App: React.FC = () => {
       setError(null);
     };
 
+    const onEmoji = (ev: EmojiReactionEvent) => {
+      soundFX.emoji();
+      pushFloatingEmoji(ev);
+    };
+
     const onConnectError = () => {
       setBusy(false);
       setError(translations[lang].serverError);
     };
 
     socket.on('room:state', onState);
+    socket.on('game:emoji', onEmoji);
     socket.on('connect_error', onConnectError);
 
     return () => {
       socket.off('room:state', onState);
+      socket.off('game:emoji', onEmoji);
       socket.off('connect_error', onConnectError);
     };
-  }, [lang]);
+  }, [lang, pushFloatingEmoji]);
 
   useEffect(() => {
     return () => {
@@ -94,6 +127,7 @@ export const App: React.FC = () => {
 
   const handleStartSingle = (opts: {
     playerName: string;
+    avatar: string;
     aiCount: number;
     difficulty: AIDifficulty;
     turnTimeLimit: number;
@@ -101,17 +135,24 @@ export const App: React.FC = () => {
     soloRef.current?.destroy();
     setError(null);
     setMode('solo');
+    soundFX.celebrate();
     soloRef.current = new LocalSinglePlayerGame(
       opts.playerName,
+      opts.avatar,
       opts.aiCount,
       opts.difficulty,
       opts.turnTimeLimit,
-      (snap) => setGameState(snap)
+      (snap) => setGameState(snap),
+      (ev) => {
+        soundFX.emoji();
+        pushFloatingEmoji(ev);
+      }
     );
   };
 
   const handleCreateRoom = async (opts: {
     playerName: string;
+    avatar: string;
     maxPlayers: number;
     turnTimeLimit: number;
   }) => {
@@ -124,6 +165,7 @@ export const App: React.FC = () => {
         'room:create',
         {
           playerName: opts.playerName,
+          avatar: opts.avatar,
           settings: { maxPlayers: opts.maxPlayers, turnTimeLimit: opts.turnTimeLimit },
         },
         (res: RoomActionResult) => {
@@ -137,7 +179,11 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleJoinRoom = async (opts: { playerName: string; roomCode: string }) => {
+  const handleJoinRoom = async (opts: {
+    playerName: string;
+    avatar: string;
+    roomCode: string;
+  }) => {
     setBusy(true);
     setError(null);
     try {
@@ -145,7 +191,7 @@ export const App: React.FC = () => {
       const socket = getSocket();
       socket.emit(
         'room:join',
-        { playerName: opts.playerName, roomCode: opts.roomCode },
+        { playerName: opts.playerName, avatar: opts.avatar, roomCode: opts.roomCode },
         (res: RoomActionResult) => {
           setBusy(false);
           if (!res?.ok) setError(translateError(res?.error));
@@ -165,6 +211,7 @@ export const App: React.FC = () => {
       getSocket().emit('room:leave');
     }
     setGameState(null);
+    setFloatingEmojis([]);
     setMode('lobby');
     setError(null);
   };
@@ -188,6 +235,23 @@ export const App: React.FC = () => {
     getSocket().emit('room:start', (res: RoomActionResult) => {
       if (!res?.ok) setError(translateError(res?.error));
     });
+  };
+
+  const handleSendEmoji = (emoji: string) => {
+    if (!gameState) return;
+    const me = gameState.players.find((p) => p.id === gameState.myPlayerId);
+    if (mode === 'solo') {
+      pushFloatingEmoji({
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        playerId: gameState.myPlayerId,
+        playerName: me?.name ?? 'Player',
+        avatar: me?.avatar ?? '🐼',
+        emoji,
+        timestamp: Date.now(),
+      });
+    } else if (mode === 'online') {
+      getSocket().emit('game:emoji', { emoji });
+    }
   };
 
   const handleCommitTurn = (table: TileSet[], hand: Tile[]): Promise<string | null> => {
@@ -222,7 +286,10 @@ export const App: React.FC = () => {
     <>
       <header className="top-bar">
         <div className="brand">
-          <span>🎲 {t.appTitle}</span>
+          <span className="brand-mascot" aria-hidden="true">
+            🐼
+          </span>
+          <span>{t.appTitle}</span>
           {gameState && (
             <span className="brand-badge">
               {mode === 'solo' ? 'SOLO' : `#${gameState.roomCode}`}
@@ -230,6 +297,13 @@ export const App: React.FC = () => {
           )}
         </div>
         <div className="top-actions">
+          <button
+            className="btn btn-secondary btn-sm"
+            onClick={toggleSound}
+            title={soundOn ? 'Mute' : 'Unmute'}
+          >
+            {soundOn ? '🔊' : '🔇'}
+          </button>
           <button className="btn btn-secondary btn-sm" onClick={() => setShowRules(true)}>
             📖 {t.rulesBtn}
           </button>
@@ -272,6 +346,8 @@ export const App: React.FC = () => {
         <GameBoard
           lang={lang}
           state={gameState}
+          floatingEmojis={floatingEmojis}
+          onSendEmoji={handleSendEmoji}
           onCommitTurn={handleCommitTurn}
           onDrawTile={handleDrawTile}
         />

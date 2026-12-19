@@ -18,6 +18,7 @@ export type AIDifficulty = 'easy' | 'medium' | 'hard';
 export interface PlayerPublic {
   id: string;
   name: string;
+  avatar: string;
   isAI: boolean;
   aiDifficulty?: AIDifficulty;
   tileCount: number;
@@ -98,12 +99,23 @@ export interface SetValidationResult {
 // Socket.io event payloads
 export interface CreateRoomPayload {
   playerName: string;
+  avatar?: string;
   settings?: Partial<RoomSettings>;
 }
 
 export interface JoinRoomPayload {
   roomCode: string;
   playerName: string;
+  avatar?: string;
+}
+
+export interface EmojiReactionEvent {
+  id: string;
+  playerId: string;
+  playerName: string;
+  avatar: string;
+  emoji: string;
+  timestamp: number;
 }
 
 export interface RoomActionResult {

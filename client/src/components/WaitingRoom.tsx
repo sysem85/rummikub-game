@@ -72,6 +72,7 @@ export const WaitingRoom: React.FC<WaitingRoomProps> = ({
           {state.players.map((p) => (
             <div key={p.id} className="player-row">
               <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <span style={{ fontSize: '1.45rem' }}>{p.avatar || '🐼'}</span>
                 <span style={{ fontWeight: 700 }}>{p.name}</span>
                 {p.id === state.hostId && <span className="tag tag-host">{t.host}</span>}
                 {p.isAI && (

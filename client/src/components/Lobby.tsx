@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import type { AIDifficulty } from '@rummikub/shared';
 import { Lang, translations } from '../i18n';
 
+const AVATARS = ['🐼', '🦊', '🐰', '🦁', '🐸', '🦄', '🐱', '🐶', '🐨', '🦖'];
+
 interface LobbyProps {
   lang: Lang;
   initialRoomCode: string;
@@ -9,16 +11,18 @@ interface LobbyProps {
   busy: boolean;
   onStartSingle: (opts: {
     playerName: string;
+    avatar: string;
     aiCount: number;
     difficulty: AIDifficulty;
     turnTimeLimit: number;
   }) => void;
   onCreateRoom: (opts: {
     playerName: string;
+    avatar: string;
     maxPlayers: number;
     turnTimeLimit: number;
   }) => void;
-  onJoinRoom: (opts: { playerName: string; roomCode: string }) => void;
+  onJoinRoom: (opts: { playerName: string; avatar: string; roomCode: string }) => void;
 }
 
 export const Lobby: React.FC<LobbyProps> = ({
@@ -34,6 +38,9 @@ export const Lobby: React.FC<LobbyProps> = ({
   const [playerName, setPlayerName] = useState(
     () => localStorage.getItem('rummikub_name') || ''
   );
+  const [avatar, setAvatar] = useState(
+    () => localStorage.getItem('rummikub_avatar') || '🐼'
+  );
   const [aiCount, setAiCount] = useState(2);
   const [difficulty, setDifficulty] = useState<AIDifficulty>('medium');
   const [singleTimer, setSingleTimer] = useState(0);
@@ -45,6 +52,11 @@ export const Lobby: React.FC<LobbyProps> = ({
   const saveName = (name: string) => {
     setPlayerName(name);
     localStorage.setItem('rummikub_name', name);
+  };
+
+  const saveAvatar = (av: string) => {
+    setAvatar(av);
+    localStorage.setItem('rummikub_avatar', av);
   };
 
   const resolvedName = playerName.trim() || (lang === 'zh' ? '玩家' : 'Player');
@@ -59,7 +71,7 @@ export const Lobby: React.FC<LobbyProps> = ({
       {error && <div className="error-banner">{error}</div>}
 
       <div className="card" style={{ marginBottom: 20 }}>
-        <div className="field" style={{ marginBottom: 0 }}>
+        <div className="field">
           <label>{t.yourName}</label>
           <input
             className="input"
@@ -68,6 +80,21 @@ export const Lobby: React.FC<LobbyProps> = ({
             placeholder={t.namePlaceholder}
             onChange={(e) => saveName(e.target.value)}
           />
+        </div>
+        <div className="field" style={{ marginBottom: 0 }}>
+          <label>{t.chooseAvatar}</label>
+          <div className="avatar-picker">
+            {AVATARS.map((av) => (
+              <button
+                key={av}
+                type="button"
+                className={`avatar-btn ${avatar === av ? 'active' : ''}`}
+                onClick={() => saveAvatar(av)}
+              >
+                {av}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
@@ -130,6 +157,7 @@ export const Lobby: React.FC<LobbyProps> = ({
             onClick={() =>
               onStartSingle({
                 playerName: resolvedName,
+                avatar,
                 aiCount,
                 difficulty,
                 turnTimeLimit: singleTimer,
@@ -159,7 +187,7 @@ export const Lobby: React.FC<LobbyProps> = ({
                 className="btn btn-success"
                 disabled={busy || roomCode.trim().length < 4}
                 onClick={() =>
-                  onJoinRoom({ playerName: resolvedName, roomCode: roomCode.trim() })
+                  onJoinRoom({ playerName: resolvedName, avatar, roomCode: roomCode.trim() })
                 }
               >
                 {t.joinBtn}
@@ -208,6 +236,7 @@ export const Lobby: React.FC<LobbyProps> = ({
             onClick={() =>
               onCreateRoom({
                 playerName: resolvedName,
+                avatar,
                 maxPlayers,
                 turnTimeLimit: onlineTimer,
               })
