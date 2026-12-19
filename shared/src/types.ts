@@ -33,9 +33,12 @@ export interface PlayerPrivate extends PlayerPublic {
 
 export type RoomStatus = 'waiting' | 'playing' | 'finished';
 
+export type GameMode = 'standard' | 'xp';
+
 export interface RoomSettings {
-  maxPlayers: number; // 2-4
+  maxPlayers: number; // 2-6
   turnTimeLimit: number; // seconds: 0 = unlimited, 60, 90, 120
+  gameMode?: GameMode; // standard (106 tiles) or xp (160 tiles, 5-6 players)
 }
 
 export interface RoundScoreEntry {

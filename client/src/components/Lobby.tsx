@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import type { AIDifficulty } from '@rummikub/shared';
+import type { AIDifficulty, GameMode } from '@rummikub/shared';
 import { Lang, translations } from '../i18n';
 
 const AVATARS = ['🐼', '🦊', '🐰', '🦁', '🐸', '🦄', '🐱', '🐶', '🐨', '🦖'];
@@ -15,12 +15,14 @@ interface LobbyProps {
     aiCount: number;
     difficulty: AIDifficulty;
     turnTimeLimit: number;
+    gameMode: GameMode;
   }) => void;
   onCreateRoom: (opts: {
     playerName: string;
     avatar: string;
     maxPlayers: number;
     turnTimeLimit: number;
+    gameMode: GameMode;
   }) => void;
   onJoinRoom: (opts: { playerName: string; avatar: string; roomCode: string }) => void;
 }
@@ -44,10 +46,15 @@ export const Lobby: React.FC<LobbyProps> = ({
   const [aiCount, setAiCount] = useState(2);
   const [difficulty, setDifficulty] = useState<AIDifficulty>('medium');
   const [singleTimer, setSingleTimer] = useState(0);
+  const [singleMode, setSingleMode] = useState<GameMode>('standard');
 
   const [maxPlayers, setMaxPlayers] = useState(4);
   const [onlineTimer, setOnlineTimer] = useState(60);
+  const [onlineMode, setOnlineMode] = useState<GameMode>('standard');
   const [roomCode, setRoomCode] = useState(initialRoomCode);
+
+  const effectiveSingleMode: GameMode = aiCount >= 4 ? 'xp' : singleMode;
+  const effectiveOnlineMode: GameMode = maxPlayers >= 5 ? 'xp' : onlineMode;
 
   const saveName = (name: string) => {
     setPlayerName(name);
@@ -106,18 +113,42 @@ export const Lobby: React.FC<LobbyProps> = ({
           <div className="field">
             <label>{t.aiCount}</label>
             <div className="pill-group">
-              {[1, 2, 3].map((n) => (
+              {[1, 2, 3, 4, 5].map((n) => (
                 <button
                   key={n}
                   type="button"
                   className={`pill ${aiCount === n ? 'active' : ''}`}
+                  style={{ minWidth: 52 }}
                   onClick={() => setAiCount(n)}
                 >
-                  {n} AI
+                  {n} AI{n >= 4 ? ' ✨' : ''}
                 </button>
               ))}
             </div>
+            {aiCount >= 4 && <div className="hint-text">{t.xpAutoNote}</div>}
           </div>
+
+          {aiCount < 4 && (
+            <div className="field">
+              <label>{t.deckMode}</label>
+              <div className="pill-group">
+                <button
+                  type="button"
+                  className={`pill ${singleMode === 'standard' ? 'active' : ''}`}
+                  onClick={() => setSingleMode('standard')}
+                >
+                  106 牌
+                </button>
+                <button
+                  type="button"
+                  className={`pill ${singleMode === 'xp' ? 'active' : ''}`}
+                  onClick={() => setSingleMode('xp')}
+                >
+                  XP 160 牌 ✨
+                </button>
+              </div>
+            </div>
+          )}
 
           <div className="field">
             <label>{t.aiDifficulty}</label>
@@ -161,6 +192,7 @@ export const Lobby: React.FC<LobbyProps> = ({
                 aiCount,
                 difficulty,
                 turnTimeLimit: singleTimer,
+                gameMode: effectiveSingleMode,
               })
             }
           >
@@ -200,18 +232,43 @@ export const Lobby: React.FC<LobbyProps> = ({
           <div className="field">
             <label>{t.maxPlayers}</label>
             <div className="pill-group">
-              {[2, 3, 4].map((n) => (
+              {[2, 3, 4, 5, 6].map((n) => (
                 <button
                   key={n}
                   type="button"
                   className={`pill ${maxPlayers === n ? 'active' : ''}`}
+                  style={{ minWidth: 46 }}
                   onClick={() => setMaxPlayers(n)}
                 >
                   {n}
+                  {n >= 5 ? '✨' : ''}
                 </button>
               ))}
             </div>
+            {maxPlayers >= 5 && <div className="hint-text">{t.xpAutoNote}</div>}
           </div>
+
+          {maxPlayers < 5 && (
+            <div className="field">
+              <label>{t.deckMode}</label>
+              <div className="pill-group">
+                <button
+                  type="button"
+                  className={`pill ${onlineMode === 'standard' ? 'active' : ''}`}
+                  onClick={() => setOnlineMode('standard')}
+                >
+                  106 牌
+                </button>
+                <button
+                  type="button"
+                  className={`pill ${onlineMode === 'xp' ? 'active' : ''}`}
+                  onClick={() => setOnlineMode('xp')}
+                >
+                  XP 160 牌 ✨
+                </button>
+              </div>
+            </div>
+          )}
 
           <div className="field">
             <label>{t.turnTimer}</label>
@@ -239,6 +296,7 @@ export const Lobby: React.FC<LobbyProps> = ({
                 avatar,
                 maxPlayers,
                 turnTimeLimit: onlineTimer,
+                gameMode: effectiveOnlineMode,
               })
             }
           >

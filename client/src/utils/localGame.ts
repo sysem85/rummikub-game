@@ -1,6 +1,7 @@
 import {
   AIDifficulty,
   EmojiReactionEvent,
+  GameMode,
   GameStateSnapshot,
   INITIAL_HAND_SIZE,
   PlayerPrivate,
@@ -21,6 +22,8 @@ const AI_PROFILES = [
   { name: 'AI 熊貓仔', avatar: '🐼' },
   { name: 'AI 狐狸仔', avatar: '🦊' },
   { name: 'AI 兔仔', avatar: '🐰' },
+  { name: 'AI 獅子王', avatar: '🦁' },
+  { name: 'AI 青蛙仔', avatar: '🐸' },
 ];
 
 export class LocalSinglePlayerGame {
@@ -33,6 +36,7 @@ export class LocalSinglePlayerGame {
   private consecutiveEmptyDraws = 0;
   private status: 'playing' | 'finished' = 'playing';
   private turnTimeLimit: number;
+  private gameMode: GameMode;
   private lastAction?: GameStateSnapshot['lastAction'];
   private roundResult?: GameStateSnapshot['roundResult'];
   private aiTimer?: ReturnType<typeof setTimeout>;
@@ -46,10 +50,12 @@ export class LocalSinglePlayerGame {
     aiCount: number,
     difficulty: AIDifficulty,
     turnTimeLimit: number,
+    gameMode: GameMode,
     onUpdate: (snapshot: GameStateSnapshot) => void,
     onEmoji?: (ev: EmojiReactionEvent) => void
   ) {
     this.turnTimeLimit = turnTimeLimit;
+    this.gameMode = aiCount >= 4 ? 'xp' : gameMode;
     this.onUpdate = onUpdate;
     this.onEmoji = onEmoji;
 
@@ -93,7 +99,7 @@ export class LocalSinglePlayerGame {
 
   startNewRound(): void {
     this.destroy();
-    const deck = shuffleDeck(createDeck());
+    const deck = shuffleDeck(createDeck(this.gameMode));
     for (const p of this.players) {
       p.hand = sortHandByNumber(deck.splice(0, INITIAL_HAND_SIZE));
       p.tileCount = p.hand.length;
@@ -119,6 +125,7 @@ export class LocalSinglePlayerGame {
       settings: {
         maxPlayers: this.players.length,
         turnTimeLimit: this.turnTimeLimit,
+        gameMode: this.gameMode,
       },
       players: this.players.map((p) => ({
         id: p.id,

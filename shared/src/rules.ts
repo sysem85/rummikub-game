@@ -1,4 +1,5 @@
 import {
+  GameMode,
   MoveValidationResult,
   PlayerPrivate,
   RoundScoreEntry,
@@ -13,9 +14,10 @@ export const INITIAL_HAND_SIZE = 14;
 export const INITIAL_MELD_MIN_POINTS = 30;
 export const JOKER_PENALTY = 30;
 
-export function createDeck(): Tile[] {
+export function createDeck(mode: GameMode = 'standard'): Tile[] {
   const deck: Tile[] = [];
-  for (const copy of ['a', 'b'] as const) {
+  const copies = mode === 'xp' ? (['a', 'b', 'c'] as const) : (['a', 'b'] as const);
+  for (const copy of copies) {
     for (const color of TILE_COLORS) {
       for (let value = 1; value <= 13; value++) {
         deck.push({
@@ -27,8 +29,12 @@ export function createDeck(): Tile[] {
       }
     }
   }
-  deck.push({ id: 'joker-red', color: 'red', value: 0, isJoker: true });
-  deck.push({ id: 'joker-black', color: 'black', value: 0, isJoker: true });
+  deck.push({ id: 'joker-red-a', color: 'red', value: 0, isJoker: true });
+  deck.push({ id: 'joker-black-a', color: 'black', value: 0, isJoker: true });
+  if (mode === 'xp') {
+    deck.push({ id: 'joker-red-b', color: 'red', value: 0, isJoker: true });
+    deck.push({ id: 'joker-black-b', color: 'black', value: 0, isJoker: true });
+  }
   return deck;
 }
 

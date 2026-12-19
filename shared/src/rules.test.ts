@@ -24,12 +24,18 @@ const joker = (id = 'joker-red'): Tile => ({
   isJoker: true,
 });
 
-test('createDeck produces 106 unique tiles (104 numbered + 2 jokers)', () => {
-  const deck = createDeck();
+test('createDeck produces 106 unique tiles (standard) and 160 unique tiles (XP 5-6 players)', () => {
+  const deck = createDeck('standard');
   assert.equal(deck.length, 106);
   const ids = new Set(deck.map((t) => t.id));
   assert.equal(ids.size, 106);
   assert.equal(deck.filter((t) => t.isJoker).length, 2);
+
+  const xpDeck = createDeck('xp');
+  assert.equal(xpDeck.length, 160);
+  const xpIds = new Set(xpDeck.map((t) => t.id));
+  assert.equal(xpIds.size, 160);
+  assert.equal(xpDeck.filter((t) => t.isJoker).length, 4);
 });
 
 test('validateGroup accepts valid 3-tile and 4-tile groups with and without jokers', () => {

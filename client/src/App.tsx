@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   AIDifficulty,
   EmojiReactionEvent,
+  GameMode,
   GameStateSnapshot,
   RoomSettings,
   Tile,
@@ -105,6 +106,7 @@ export const App: React.FC = () => {
     aiCount: number;
     difficulty: AIDifficulty;
     turnTimeLimit: number;
+    gameMode: GameMode;
   }) => {
     soloRef.current?.destroy();
     setError(null);
@@ -116,6 +118,7 @@ export const App: React.FC = () => {
       opts.aiCount,
       opts.difficulty,
       opts.turnTimeLimit,
+      opts.gameMode,
       (snap) => setGameState(snap),
       (ev) => {
         soundFX.emoji();
@@ -129,6 +132,7 @@ export const App: React.FC = () => {
     avatar: string;
     maxPlayers: number;
     turnTimeLimit: number;
+    gameMode: GameMode;
   }) => {
     setBusy(true);
     setError(null);
@@ -136,7 +140,11 @@ export const App: React.FC = () => {
       const res = await realtime.createRoom({
         playerName: opts.playerName,
         avatar: opts.avatar,
-        settings: { maxPlayers: opts.maxPlayers, turnTimeLimit: opts.turnTimeLimit },
+        settings: {
+          maxPlayers: opts.maxPlayers,
+          turnTimeLimit: opts.turnTimeLimit,
+          gameMode: opts.gameMode,
+        },
       });
       setBusy(false);
       if (!res.ok) setError(translateError(res.error));
@@ -252,6 +260,7 @@ export const App: React.FC = () => {
           {gameState && (
             <span className="brand-badge">
               {mode === 'solo' ? 'SOLO' : `#${gameState.roomCode}`}
+              {gameState.settings.gameMode === 'xp' ? ' · XP 160' : ''}
             </span>
           )}
         </div>

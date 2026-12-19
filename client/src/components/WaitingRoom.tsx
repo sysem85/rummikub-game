@@ -41,7 +41,12 @@ export const WaitingRoom: React.FC<WaitingRoomProps> = ({
   return (
     <div className="lobby-container" style={{ maxWidth: 680 }}>
       <div className="card">
-        <h2>🏠 {t.waitingRoom}</h2>
+        <h2>
+          🏠 {t.waitingRoom}{' '}
+          {state.settings.gameMode === 'xp' && (
+            <span className="tag tag-host">✨ XP 160 牌</span>
+          )}
+        </h2>
 
         {error && <div className="error-banner">{error}</div>}
 
@@ -123,6 +128,30 @@ export const WaitingRoom: React.FC<WaitingRoomProps> = ({
                 </button>
               </div>
             )}
+
+            <div className="field">
+              <label>{t.maxPlayers}</label>
+              <div className="pill-group">
+                {[2, 3, 4, 5, 6].map((n) => (
+                  <button
+                    key={n}
+                    type="button"
+                    disabled={n < state.players.length}
+                    className={`pill ${state.settings.maxPlayers === n ? 'active' : ''}`}
+                    style={{ minWidth: 46 }}
+                    onClick={() =>
+                      onUpdateSettings({
+                        maxPlayers: n,
+                        gameMode: n >= 5 ? 'xp' : state.settings.gameMode,
+                      })
+                    }
+                  >
+                    {n}
+                    {n >= 5 ? '✨' : ''}
+                  </button>
+                ))}
+              </div>
+            </div>
 
             <div className="field">
               <label>{t.turnTimer}</label>

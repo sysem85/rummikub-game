@@ -25,6 +25,8 @@ const AI_PROFILES = [
   { name: 'AI 狐狸仔', avatar: '🦊' },
   { name: 'AI 兔仔', avatar: '🐰' },
   { name: 'AI 獅子王', avatar: '🦁' },
+  { name: 'AI 青蛙仔', avatar: '🐸' },
+  { name: 'AI 獨角獸', avatar: '🦄' },
 ];
 
 const ALLOWED_EMOJIS = new Set(['👏', '🎉', '😂', '😮', '🤔', '❤️', '🔥', '💪', '🌟', '🥳']);
@@ -53,7 +55,7 @@ export class RummikubRoom extends DurableObject {
   private initialized = false;
   private hostId = '';
   private status: RoomStatus = 'waiting';
-  private settings: RoomSettings = { maxPlayers: 4, turnTimeLimit: 60 };
+  private settings: RoomSettings = { maxPlayers: 4, turnTimeLimit: 60, gameMode: 'standard' };
   private players: PlayerPrivate[] = [];
   private pool: Tile[] = [];
   private table: TileSet[] = [];
@@ -209,12 +211,17 @@ export class RummikubRoom extends DurableObject {
         const playerId = this.generateId();
         const trimmedName = (msg.playerName ?? 'Player').trim().slice(0, 18) || 'Player';
 
+        const maxPlayers = Math.min(6, Math.max(2, msg.settings?.maxPlayers ?? 4));
+        const gameMode =
+          maxPlayers >= 5 || msg.settings?.gameMode === 'xp' ? 'xp' : 'standard';
+
         this.initialized = true;
         this.hostId = playerId;
         this.status = 'waiting';
         this.settings = {
-          maxPlayers: Math.min(4, Math.max(2, msg.settings?.maxPlayers ?? 4)),
+          maxPlayers,
           turnTimeLimit: msg.settings?.turnTimeLimit ?? 60,
+          gameMode,
         };
         this.players = [
           {
@@ -292,9 +299,16 @@ export class RummikubRoom extends DurableObject {
         }
         if (typeof msg.settings?.maxPlayers === 'number') {
           this.settings.maxPlayers = Math.min(
-            4,
+            6,
             Math.max(this.players.length, Math.max(2, msg.settings.maxPlayers))
           );
+          if (this.settings.maxPlayers >= 5) {
+            this.settings.gameMode = 'xp';
+          }
+        }
+        if (msg.settings?.gameMode === 'standard' || msg.settings?.gameMode === 'xp') {
+          this.settings.gameMode =
+            this.settings.maxPlayers >= 5 ? 'xp' : msg.settings.gameMode;
         }
         if (typeof msg.settings?.turnTimeLimit === 'number') {
           this.settings.turnTimeLimit = Math.max(0, Math.min(300, msg.settings.turnTimeLimit));
@@ -460,7 +474,10 @@ export class RummikubRoom extends DurableObject {
 
   private async beginRound(): Promise<void> {
     await this.clearAlarm();
-    const deck = shuffleDeck(createDeck());
+    const effectiveMode =
+      this.players.length >= 5 || this.settings.gameMode === 'xp' ? 'xp' : 'standard';
+    this.settings.gameMode = effectiveMode;
+    const deck = shuffleDeck(createDeck(effectiveMode));
 
     for (const p of this.players) {
       p.hand = sortHandByNumber(deck.splice(0, INITIAL_HAND_SIZE));
