@@ -3,7 +3,6 @@ import type {
   AIDifficulty,
   EmojiReactionEvent,
   GameStateSnapshot,
-  RoomActionResult,
   RoomSettings,
   Tile,
   TileSet,
@@ -14,7 +13,7 @@ import { Lobby } from './components/Lobby';
 import { RulesModal } from './components/RulesModal';
 import { WaitingRoom } from './components/WaitingRoom';
 import { Lang, translations } from './i18n';
-import { getSocket } from './socket';
+import { realtime } from './realtime';
 import { LocalSinglePlayerGame } from './utils/localGame';
 import { soundFX } from './utils/sound';
 
@@ -66,63 +65,38 @@ export const App: React.FC = () => {
   };
 
   useEffect(() => {
-    const socket = getSocket();
-
-    const onState = (snapshot: GameStateSnapshot) => {
+    const offState = realtime.onState((snapshot) => {
       setGameState(snapshot);
       setMode('online');
       setBusy(false);
       setError(null);
-    };
-
-    const onEmoji = (ev: EmojiReactionEvent) => {
+    });
+    const offEmoji = realtime.onEmoji((ev) => {
       soundFX.emoji();
       pushFloatingEmoji(ev);
-    };
-
-    const onConnectError = () => {
+    });
+    const offErr = realtime.onError(() => {
       setBusy(false);
       setError(translations[lang].serverError);
-    };
-
-    socket.on('room:state', onState);
-    socket.on('game:emoji', onEmoji);
-    socket.on('connect_error', onConnectError);
+    });
 
     return () => {
-      socket.off('room:state', onState);
-      socket.off('game:emoji', onEmoji);
-      socket.off('connect_error', onConnectError);
+      offState();
+      offEmoji();
+      offErr();
     };
   }, [lang, pushFloatingEmoji]);
 
   useEffect(() => {
     return () => {
       soloRef.current?.destroy();
+      realtime.disconnect();
     };
   }, []);
 
   const translateError = (code?: string) => {
     if (!code) return t.serverError;
     return t.errors[code as keyof typeof t.errors] || code;
-  };
-
-  const ensureSocketConnected = (): Promise<void> => {
-    const socket = getSocket();
-    if (socket.connected) return Promise.resolve();
-    return new Promise((resolve, reject) => {
-      const timeout = setTimeout(() => {
-        socket.off('connect', onConnect);
-        reject(new Error('TIMEOUT'));
-      }, 6000);
-
-      const onConnect = () => {
-        clearTimeout(timeout);
-        resolve();
-      };
-      socket.once('connect', onConnect);
-      socket.connect();
-    });
   };
 
   const handleStartSingle = (opts: {
@@ -159,20 +133,13 @@ export const App: React.FC = () => {
     setBusy(true);
     setError(null);
     try {
-      await ensureSocketConnected();
-      const socket = getSocket();
-      socket.emit(
-        'room:create',
-        {
-          playerName: opts.playerName,
-          avatar: opts.avatar,
-          settings: { maxPlayers: opts.maxPlayers, turnTimeLimit: opts.turnTimeLimit },
-        },
-        (res: RoomActionResult) => {
-          setBusy(false);
-          if (!res?.ok) setError(translateError(res?.error));
-        }
-      );
+      const res = await realtime.createRoom({
+        playerName: opts.playerName,
+        avatar: opts.avatar,
+        settings: { maxPlayers: opts.maxPlayers, turnTimeLimit: opts.turnTimeLimit },
+      });
+      setBusy(false);
+      if (!res.ok) setError(translateError(res.error));
     } catch {
       setBusy(false);
       setError(t.serverError);
@@ -187,16 +154,13 @@ export const App: React.FC = () => {
     setBusy(true);
     setError(null);
     try {
-      await ensureSocketConnected();
-      const socket = getSocket();
-      socket.emit(
-        'room:join',
-        { playerName: opts.playerName, avatar: opts.avatar, roomCode: opts.roomCode },
-        (res: RoomActionResult) => {
-          setBusy(false);
-          if (!res?.ok) setError(translateError(res?.error));
-        }
-      );
+      const res = await realtime.joinRoom({
+        playerName: opts.playerName,
+        avatar: opts.avatar,
+        roomCode: opts.roomCode,
+      });
+      setBusy(false);
+      if (!res.ok) setError(translateError(res.error));
     } catch {
       setBusy(false);
       setError(t.serverError);
@@ -208,7 +172,7 @@ export const App: React.FC = () => {
       soloRef.current?.destroy();
       soloRef.current = null;
     } else if (mode === 'online') {
-      getSocket().emit('room:leave');
+      realtime.disconnect();
     }
     setGameState(null);
     setFloatingEmojis([]);
@@ -216,25 +180,23 @@ export const App: React.FC = () => {
     setError(null);
   };
 
-  const handleAddAI = (difficulty: AIDifficulty) => {
-    getSocket().emit('room:addAI', { difficulty }, (res: RoomActionResult) => {
-      if (!res?.ok) setError(translateError(res?.error));
-    });
+  const handleAddAI = async (difficulty: AIDifficulty) => {
+    const res = await realtime.addAI(difficulty);
+    if (!res.ok) setError(translateError(res.error));
   };
 
   const handleRemoveAI = (aiId: string) => {
-    getSocket().emit('room:removeAI', { aiId });
+    void realtime.removeAI(aiId);
   };
 
   const handleUpdateSettings = (settings: Partial<RoomSettings>) => {
-    getSocket().emit('room:settings', settings);
+    void realtime.updateSettings(settings);
   };
 
-  const handleStartOnlineGame = () => {
+  const handleStartOnlineGame = async () => {
     setError(null);
-    getSocket().emit('room:start', (res: RoomActionResult) => {
-      if (!res?.ok) setError(translateError(res?.error));
-    });
+    const res = await realtime.startGame();
+    if (!res.ok) setError(translateError(res.error));
   };
 
   const handleSendEmoji = (emoji: string) => {
@@ -250,20 +212,17 @@ export const App: React.FC = () => {
         timestamp: Date.now(),
       });
     } else if (mode === 'online') {
-      getSocket().emit('game:emoji', { emoji });
+      realtime.sendEmoji(emoji);
     }
   };
 
-  const handleCommitTurn = (table: TileSet[], hand: Tile[]): Promise<string | null> => {
+  const handleCommitTurn = async (table: TileSet[], hand: Tile[]): Promise<string | null> => {
     if (mode === 'solo' && soloRef.current) {
       const res = soloRef.current.commitHumanTurn(table, hand);
-      return Promise.resolve(res.ok ? null : res.error ?? 'INVALID_SET');
+      return res.ok ? null : res.error ?? 'INVALID_SET';
     }
-    return new Promise((resolve) => {
-      getSocket().emit('game:commit', { table, hand }, (res: RoomActionResult) => {
-        resolve(res?.ok ? null : res?.error ?? 'INVALID_SET');
-      });
-    });
+    const res = await realtime.commitTurn(table, hand);
+    return res.ok ? null : res.error ?? 'INVALID_SET';
   };
 
   const handleDrawTile = () => {
@@ -271,7 +230,7 @@ export const App: React.FC = () => {
       soloRef.current.drawHumanTile();
       return;
     }
-    getSocket().emit('game:draw');
+    void realtime.drawTile();
   };
 
   const handlePlayAgain = () => {
@@ -279,7 +238,7 @@ export const App: React.FC = () => {
       soloRef.current.startNewRound();
       return;
     }
-    getSocket().emit('room:start');
+    void realtime.startGame();
   };
 
   return (

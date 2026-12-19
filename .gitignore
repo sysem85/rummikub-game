@@ -1,14 +1,19 @@
 # Dependencies
 node_modules/
 client/node_modules/
-server/node_modules/
+worker/node_modules/
 shared/node_modules/
 
 # Build outputs
 dist/
 client/dist/
-server/dist/
+worker/dist/
 shared/dist/
+
+# Cloudflare Wrangler
+.wrangler/
+worker/.wrangler/
+.dev.vars
 
 # Logs
 *.log
