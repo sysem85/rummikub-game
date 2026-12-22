@@ -34,6 +34,7 @@ const ALLOWED_EMOJIS = new Set(['👏', '🎉', '😂', '😮', '🤔', '❤️'
 interface ClientMessage {
   type: string;
   reqId?: string;
+  playerId?: string;
   playerName?: string;
   avatar?: string;
   settings?: Partial<RoomSettings>;
@@ -45,9 +46,9 @@ interface ClientMessage {
 }
 
 interface PendingAlarm {
-  kind: 'ai' | 'timeout';
-  expectedPlayerId: string;
-  expectedTurnNumber: number;
+  kind: 'ai' | 'timeout' | 'cleanup';
+  expectedPlayerId?: string;
+  expectedTurnNumber?: number;
 }
 
 export class RummikubRoom extends DurableObject {
@@ -255,11 +256,91 @@ export class RummikubRoom extends DurableObject {
         return;
       }
 
+      case 'room:rejoin': {
+        if (!this.initialized || this.players.length === 0) {
+          this.sendAck(ws, msg.reqId, { ok: false, error: 'ROOM_NOT_FOUND' });
+          return;
+        }
+        const target = this.players.find(
+          (p) => !p.isAI && p.id === msg.playerId
+        );
+        if (!target) {
+          this.sendAck(ws, msg.reqId, { ok: false, error: 'ROOM_NOT_FOUND' });
+          return;
+        }
+
+        // Close stale socket if any
+        const oldWs = this.playerIdToSocket.get(target.id);
+        if (oldWs && oldWs !== ws) {
+          this.socketToPlayerId.delete(oldWs);
+          try {
+            oldWs.close(1000, 'Reconnected elsewhere');
+          } catch {
+            // ignore
+          }
+        }
+
+        const wasCleanup = this.pendingAlarm?.kind === 'cleanup';
+        target.connected = true;
+        this.socketToPlayerId.set(ws, target.id);
+        this.playerIdToSocket.set(target.id, ws);
+
+        this.sendAck(ws, msg.reqId, { ok: true, roomCode: this.roomCode, playerId: target.id });
+
+        // Resume turn if room was paused in cleanup grace period, or if it's this player's turn
+        if (
+          this.status === 'playing' &&
+          (wasCleanup || this.players[this.currentTurnIndex]?.id === target.id)
+        ) {
+          await this.startTurn();
+        } else {
+          if (wasCleanup) await this.clearAlarm();
+          this.broadcastState();
+        }
+        return;
+      }
+
       case 'room:join': {
         if (!this.initialized || this.players.length === 0) {
           this.sendAck(ws, msg.reqId, { ok: false, error: 'ROOM_NOT_FOUND' });
           return;
         }
+
+        const trimmedName =
+          (msg.playerName ?? '').trim().slice(0, 18) || `Player ${this.players.length + 1}`;
+
+        // Allow reconnecting into a disconnected human seat by matching player name (even mid-game!)
+        const disconnectedMatch = this.players.find(
+          (p) =>
+            !p.isAI &&
+            !p.connected &&
+            p.name.toLowerCase() === trimmedName.toLowerCase()
+        );
+        if (disconnectedMatch) {
+          const wasCleanup = this.pendingAlarm?.kind === 'cleanup';
+          disconnectedMatch.connected = true;
+          if (msg.avatar) disconnectedMatch.avatar = msg.avatar;
+          this.socketToPlayerId.set(ws, disconnectedMatch.id);
+          this.playerIdToSocket.set(disconnectedMatch.id, ws);
+
+          this.sendAck(ws, msg.reqId, {
+            ok: true,
+            roomCode: this.roomCode,
+            playerId: disconnectedMatch.id,
+          });
+
+          if (
+            this.status === 'playing' &&
+            (wasCleanup || this.players[this.currentTurnIndex]?.id === disconnectedMatch.id)
+          ) {
+            await this.startTurn();
+          } else {
+            if (wasCleanup) await this.clearAlarm();
+            this.broadcastState();
+          }
+          return;
+        }
+
         if (this.status !== 'waiting') {
           this.sendAck(ws, msg.reqId, { ok: false, error: 'GAME_ALREADY_STARTED' });
           return;
@@ -270,8 +351,6 @@ export class RummikubRoom extends DurableObject {
         }
 
         const playerId = this.generateId();
-        const trimmedName =
-          (msg.playerName ?? '').trim().slice(0, 18) || `Player ${this.players.length + 1}`;
 
         this.players.push({
           id: playerId,
@@ -470,7 +549,7 @@ export class RummikubRoom extends DurableObject {
       }
 
       case 'room:leave': {
-        await this.handleDisconnect(ws);
+        await this.handleDisconnect(ws, true);
         try {
           ws.close(1000, 'Left room');
         } catch {
@@ -537,9 +616,16 @@ export class RummikubRoom extends DurableObject {
   }
 
   async alarm(): Promise<void> {
-    if (this.status !== 'playing' || !this.pendingAlarm) return;
+    if (!this.pendingAlarm) return;
     const { kind, expectedPlayerId, expectedTurnNumber } = this.pendingAlarm;
     this.pendingAlarm = undefined;
+
+    if (kind === 'cleanup') {
+      await this.resetRoomIfEmpty();
+      return;
+    }
+
+    if (this.status !== 'playing') return;
 
     const current = this.players[this.currentTurnIndex];
     if (!current || current.id !== expectedPlayerId || this.turnNumber !== expectedTurnNumber) {
@@ -551,17 +637,13 @@ export class RummikubRoom extends DurableObject {
       return;
     }
 
-    // AI or disconnected human player
-    if (!current.isAI) {
-      await this.performDraw(current, 'draw');
-      return;
-    }
-
+    // AI player OR disconnected human player (AI automatically takes over!)
+    const difficulty = current.isAI ? (current.aiDifficulty ?? 'medium') : 'medium';
     const move = computeAIMove(
       this.table,
       current.hand,
       current.hasInitialMeld,
-      current.aiDifficulty ?? 'medium'
+      difficulty
     );
 
     if (move.action === 'play' && move.newTable && move.newHand) {
@@ -573,7 +655,7 @@ export class RummikubRoom extends DurableObject {
       this.consecutiveEmptyDraws = 0;
       this.lastAction = {
         playerId: current.id,
-        playerName: current.name,
+        playerName: current.isAI ? current.name : `${current.name} (AI)`,
         type: 'play',
         tilesPlayed,
         timestamp: Date.now(),
@@ -670,16 +752,18 @@ export class RummikubRoom extends DurableObject {
     this.broadcastState();
   }
 
-  private async handleDisconnect(ws: WebSocket): Promise<void> {
+  private async handleDisconnect(ws: WebSocket, explicitLeave = false): Promise<void> {
     const playerId = this.socketToPlayerId.get(ws);
     if (!playerId) return;
     this.socketToPlayerId.delete(ws);
-    this.playerIdToSocket.delete(playerId);
+    if (this.playerIdToSocket.get(playerId) === ws) {
+      this.playerIdToSocket.delete(playerId);
+    }
 
     const player = this.players.find((p) => p.id === playerId);
     if (!player) return;
 
-    if (this.status === 'waiting') {
+    if (this.status === 'waiting' && explicitLeave) {
       this.players = this.players.filter((p) => p.id !== playerId);
     } else {
       player.connected = false;
@@ -687,7 +771,14 @@ export class RummikubRoom extends DurableObject {
 
     const remainingHumans = this.players.filter((p) => !p.isAI && p.connected);
     if (remainingHumans.length === 0) {
-      await this.resetRoomIfEmpty();
+      if (explicitLeave && this.status === 'waiting') {
+        await this.resetRoomIfEmpty();
+      } else {
+        // Keep room alive for 90s grace period so players can refresh / reconnect!
+        await this.clearAlarm();
+        this.pendingAlarm = { kind: 'cleanup' };
+        await this.ctx.storage.setAlarm(Date.now() + 90_000);
+      }
       return;
     }
 

@@ -11,10 +11,24 @@ import type {
 type StateListener = (state: GameStateSnapshot) => void;
 type EmojiListener = (event: EmojiReactionEvent) => void;
 type ErrorListener = () => void;
+type ReconnectListener = (reconnecting: boolean) => void;
+
+const SESSION_KEY = 'rummikub_online_session';
+
+export interface SavedRoomSession {
+  roomCode: string;
+  playerId: string;
+  savedAt: number;
+}
 
 class RealtimeClient {
   private ws: WebSocket | null = null;
   private reqCounter = 0;
+  private intentionalClose = false;
+  private activeSession: SavedRoomSession | null = null;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private reconnectAttempts = 0;
+
   private pendingAcks = new Map<
     string,
     { resolve: (res: RoomActionResult) => void; timer: ReturnType<typeof setTimeout> }
@@ -22,6 +36,7 @@ class RealtimeClient {
   private stateListeners = new Set<StateListener>();
   private emojiListeners = new Set<EmojiListener>();
   private errorListeners = new Set<ErrorListener>();
+  private reconnectListeners = new Set<ReconnectListener>();
 
   private getApiBase(): string {
     return (import.meta.env.VITE_SERVER_URL || window.location.origin).replace(/\/$/, '');
@@ -31,6 +46,48 @@ class RealtimeClient {
     const base = this.getApiBase();
     const wsBase = base.replace(/^http:/i, 'ws:').replace(/^https:/i, 'wss:');
     return `${wsBase}/api/room/${encodeURIComponent(roomCode.toUpperCase())}/ws`;
+  }
+
+  getSavedSession(): SavedRoomSession | null {
+    try {
+      const raw = sessionStorage.getItem(SESSION_KEY) || localStorage.getItem(SESSION_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as SavedRoomSession;
+      // Expire after 3 hours
+      if (!parsed.roomCode || !parsed.playerId || Date.now() - parsed.savedAt > 3 * 3600 * 1000) {
+        this.clearSavedSession();
+        return null;
+      }
+      return parsed;
+    } catch {
+      return null;
+    }
+  }
+
+  private saveSession(roomCode: string, playerId: string): void {
+    const session: SavedRoomSession = {
+      roomCode: roomCode.toUpperCase(),
+      playerId,
+      savedAt: Date.now(),
+    };
+    this.activeSession = session;
+    try {
+      const json = JSON.stringify(session);
+      sessionStorage.setItem(SESSION_KEY, json);
+      localStorage.setItem(SESSION_KEY, json);
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  clearSavedSession(): void {
+    this.activeSession = null;
+    try {
+      sessionStorage.removeItem(SESSION_KEY);
+      localStorage.removeItem(SESSION_KEY);
+    } catch {
+      // ignore
+    }
   }
 
   onState(fn: StateListener): () => void {
@@ -48,10 +105,33 @@ class RealtimeClient {
     return () => this.errorListeners.delete(fn);
   }
 
-  disconnect(): void {
+  onReconnecting(fn: ReconnectListener): () => void {
+    this.reconnectListeners.add(fn);
+    return () => this.reconnectListeners.delete(fn);
+  }
+
+  private notifyReconnecting(val: boolean): void {
+    this.reconnectListeners.forEach((fn) => fn(val));
+  }
+
+  private clearReconnectTimer(): void {
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+  }
+
+  disconnect(clearSession = true): void {
+    this.intentionalClose = true;
+    this.clearReconnectTimer();
+    this.reconnectAttempts = 0;
+    this.notifyReconnecting(false);
+    if (clearSession) {
+      this.clearSavedSession();
+    }
     if (this.ws) {
       try {
-        if (this.ws.readyState === WebSocket.OPEN) {
+        if (clearSession && this.ws.readyState === WebSocket.OPEN) {
           this.ws.send(JSON.stringify({ type: 'room:leave' }));
         }
         this.ws.close(1000, 'Client disconnect');
@@ -67,8 +147,41 @@ class RealtimeClient {
     this.pendingAcks.clear();
   }
 
+  private scheduleAutoReconnect(): void {
+    if (this.intentionalClose || !this.activeSession) return;
+    if (this.reconnectAttempts >= 6) {
+      this.notifyReconnecting(false);
+      this.errorListeners.forEach((fn) => fn());
+      return;
+    }
+    this.notifyReconnecting(true);
+    const delayMs = Math.min(5000, 1200 * (this.reconnectAttempts + 1));
+    this.reconnectAttempts += 1;
+    this.clearReconnectTimer();
+
+    this.reconnectTimer = setTimeout(async () => {
+      if (this.intentionalClose || !this.activeSession) return;
+      try {
+        const res = await this.rejoinRoom(this.activeSession);
+        if (res.ok) {
+          this.reconnectAttempts = 0;
+          this.notifyReconnecting(false);
+        } else if (res.error === 'ROOM_NOT_FOUND') {
+          this.clearSavedSession();
+          this.notifyReconnecting(false);
+        } else {
+          this.scheduleAutoReconnect();
+        }
+      } catch {
+        this.scheduleAutoReconnect();
+      }
+    }, delayMs);
+  }
+
   private openRoomSocket(roomCode: string): Promise<void> {
-    this.disconnect();
+    this.disconnect(false);
+    this.intentionalClose = false;
+
     return new Promise((resolve, reject) => {
       const ws = new WebSocket(this.getWsUrl(roomCode));
       let settled = false;
@@ -99,14 +212,15 @@ class RealtimeClient {
           settled = true;
           clearTimeout(timeout);
           reject(new Error('CONNECT_ERROR'));
-        } else {
-          this.errorListeners.forEach((fn) => fn());
         }
       };
 
       ws.onclose = () => {
         if (this.ws === ws) {
           this.ws = null;
+          if (!this.intentionalClose && this.activeSession) {
+            this.scheduleAutoReconnect();
+          }
         }
       };
 
@@ -158,12 +272,16 @@ class RealtimeClient {
     if (!data.ok || !data.roomCode) return { ok: false, error: 'SERVER_ERROR' };
 
     await this.openRoomSocket(data.roomCode);
-    return this.request({
+    const res = await this.request({
       type: 'room:create',
       playerName: opts.playerName,
       avatar: opts.avatar,
       settings: opts.settings,
     });
+    if (res.ok && res.roomCode && res.playerId) {
+      this.saveSession(res.roomCode, res.playerId);
+    }
+    return res;
   }
 
   async joinRoom(opts: {
@@ -177,8 +295,24 @@ class RealtimeClient {
       playerName: opts.playerName,
       avatar: opts.avatar,
     });
-    if (!res.ok) {
-      this.disconnect();
+    if (res.ok && res.roomCode && res.playerId) {
+      this.saveSession(res.roomCode, res.playerId);
+    } else {
+      this.disconnect(true);
+    }
+    return res;
+  }
+
+  async rejoinRoom(session: { roomCode: string; playerId: string }): Promise<RoomActionResult> {
+    await this.openRoomSocket(session.roomCode);
+    const res = await this.request({
+      type: 'room:rejoin',
+      playerId: session.playerId,
+    });
+    if (res.ok && res.roomCode && res.playerId) {
+      this.saveSession(res.roomCode, res.playerId);
+    } else {
+      this.disconnect(false);
     }
     return res;
   }

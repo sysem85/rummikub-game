@@ -33,6 +33,7 @@ export const App: React.FC = () => {
   const [showRules, setShowRules] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [reconnecting, setReconnecting] = useState(false);
 
   const soloRef = useRef<LocalSinglePlayerGame | null>(null);
   const initialRoomCode = useRef(
@@ -80,18 +81,44 @@ export const App: React.FC = () => {
       setBusy(false);
       setError(translations[lang].serverError);
     });
+    const offReconn = realtime.onReconnecting((val) => {
+      setReconnecting(val);
+    });
 
     return () => {
       offState();
       offEmoji();
       offErr();
+      offReconn();
     };
   }, [lang, pushFloatingEmoji]);
+
+  // Auto-rejoin previous online room on page refresh / tab reopen
+  useEffect(() => {
+    const saved = realtime.getSavedSession();
+    if (!saved) return;
+    // If user explicitly opened a different ?room= invite link, don't force old session
+    if (initialRoomCode.current && initialRoomCode.current !== saved.roomCode) {
+      return;
+    }
+    setBusy(true);
+    realtime
+      .rejoinRoom(saved)
+      .then((res) => {
+        setBusy(false);
+        if (!res.ok) {
+          realtime.clearSavedSession();
+        }
+      })
+      .catch(() => {
+        setBusy(false);
+      });
+  }, []);
 
   useEffect(() => {
     return () => {
       soloRef.current?.destroy();
-      realtime.disconnect();
+      realtime.disconnect(false);
     };
   }, []);
 
@@ -287,6 +314,21 @@ export const App: React.FC = () => {
           )}
         </div>
       </header>
+
+      {reconnecting && (
+        <div
+          style={{
+            background: 'rgba(234, 179, 8, 0.92)',
+            color: '#422006',
+            textAlign: 'center',
+            padding: '8px 14px',
+            fontWeight: 800,
+            fontSize: '0.92rem',
+          }}
+        >
+          {t.reconnecting}
+        </div>
+      )}
 
       {mode === 'lobby' && (
         <Lobby

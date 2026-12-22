@@ -371,9 +371,16 @@ export const GameBoard: React.FC<GameBoardProps> = ({
       <div className="players-strip">
         {state.players.map((p, idx) => {
           const isTurn = idx === state.currentTurnIndex && state.status === 'playing';
+          const isDisconnectedHuman = !p.isAI && !p.connected;
           return (
-            <div key={p.id} className={`seat-card ${isTurn ? 'active-turn' : ''}`}>
-              {isTurn && p.isAI && <span className="thinking-bubble">{t.aiThinking}</span>}
+            <div
+              key={p.id}
+              className={`seat-card ${isTurn ? 'active-turn' : ''}`}
+              style={isDisconnectedHuman ? { opacity: 0.85 } : undefined}
+            >
+              {isTurn && (p.isAI || isDisconnectedHuman) && (
+                <span className="thinking-bubble">{t.aiThinking}</span>
+              )}
               <div className="seat-avatar">{p.avatar || (p.isAI ? '🐼' : '🐰')}</div>
               <div className="seat-meta">
                 <span className="seat-name">
@@ -381,6 +388,11 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                 </span>
                 <span className="seat-sub">
                   🎴 {p.tileCount} {t.tilesUnit} · {p.hasInitialMeld ? '🔓' : '🔒'} · {p.score}pt
+                  {isDisconnectedHuman && (
+                    <span style={{ color: '#fde047', fontWeight: 800, marginLeft: 4 }}>
+                      · {t.aiTakeover}
+                    </span>
+                  )}
                 </span>
               </div>
             </div>
