@@ -15,6 +15,7 @@ import {
 } from '@rummikub/shared';
 import { Lang, translations } from '../i18n';
 import { soundFX } from '../utils/sound';
+import { pickAIDialogue, voiceFX } from '../utils/voice';
 import { ConfettiOverlay } from './ConfettiOverlay';
 import { TileView } from './TileView';
 
@@ -52,6 +53,12 @@ export const GameBoard: React.FC<GameBoardProps> = ({
   const [feedback, setFeedback] = useState<{ type: 'error' | 'info'; text: string } | null>(null);
   const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
   const [celebrating, setCelebrating] = useState(false);
+  const [comboBanner, setComboBanner] = useState<{
+    id: number;
+    title: string;
+    sub: string;
+  } | null>(null);
+  const [aiSpeeches, setAiSpeeches] = useState<Record<string, { id: number; text: string }>>({});
 
   // Track newly added tile IDs for bouncy entrance animations
   const [popTileIds, setPopTileIds] = useState<Set<string>>(new Set());
@@ -59,6 +66,28 @@ export const GameBoard: React.FC<GameBoardProps> = ({
   const prevServerTableIdsRef = useRef<Set<string>>(new Set());
   const prevServerHandIdsRef = useRef<Set<string>>(new Set());
   const syncedTurnKeyRef = useRef<string>('');
+  const lastSpokenActionTsRef = useRef<number>(0);
+
+  const showComboBanner = (title: string, sub: string) => {
+    const id = Date.now();
+    setComboBanner({ id, title, sub });
+    setTimeout(() => {
+      setComboBanner((cur) => (cur?.id === id ? null : cur));
+    }, 2250);
+  };
+
+  const showAISpeech = (playerId: string, text: string) => {
+    const id = Date.now() + Math.random();
+    setAiSpeeches((prev) => ({ ...prev, [playerId]: { id, text } }));
+    setTimeout(() => {
+      setAiSpeeches((prev) => {
+        if (prev[playerId]?.id !== id) return prev;
+        const copy = { ...prev };
+        delete copy[playerId];
+        return copy;
+      });
+    }, 3150);
+  };
 
   const initialHandIdSet = useMemo(
     () => new Set(state.myHand.map((tile) => tile.id)),
@@ -110,15 +139,84 @@ export const GameBoard: React.FC<GameBoardProps> = ({
     setFeedback(null);
   }, [state.roomCode, state.status, state.turnNumber, state.currentTurnIndex, state.table, state.myHand]);
 
-  // Trigger confetti & fanfare on victory
+  // Trigger confetti, combo banner, AI speech & voice announcements on actions & victory
   useEffect(() => {
     if (state.status === 'finished') {
       setCelebrating(true);
       soundFX.celebrate();
+      const iWon = state.roundResult?.winnerId === state.myPlayerId;
+      voiceFX.speak(iWon ? t.voiceYouWin : t.voiceGameOver, lang);
       const timer = setTimeout(() => setCelebrating(false), 3200);
       return () => clearTimeout(timer);
     }
-  }, [state.status]);
+  }, [state.status, state.roundResult?.winnerId, state.myPlayerId, lang, t.voiceYouWin, t.voiceGameOver]);
+
+  // React to lastAction with Combo Banner, AI speech bubbles, and Cantonese/English voice!
+  useEffect(() => {
+    const act = state.lastAction;
+    if (!act || act.timestamp === lastSpokenActionTsRef.current) return;
+    lastSpokenActionTsRef.current = act.timestamp;
+
+    const actor = state.players.find((p) => p.id === act.playerId);
+    const played = act.tilesPlayed ?? 0;
+
+    if (act.type === 'play') {
+      // Big Combo Banner (4+ tiles played in one turn!)
+      if (played >= 4) {
+        const title = played >= 6 ? t.comboBurst : t.comboSuper;
+        showComboBanner(title, `${act.playerName} ${t.comboSub} ${played} ${t.tilesUnit}!`);
+        setCelebrating(true);
+        soundFX.celebrate();
+        voiceFX.speak(t.voiceCombo, lang);
+        setTimeout(() => setCelebrating(false), 2200);
+
+        // If human played a big move, an AI animal praises them!
+        if (act.playerId === state.myPlayerId) {
+          const aiPeer = state.players.find((p) => p.isAI);
+          if (aiPeer) {
+            showAISpeech(aiPeer.id, pickAIDialogue('ai_praise', lang));
+          }
+        }
+      }
+
+      // AI animal dialogue bubble when AI plays
+      if (actor?.isAI) {
+        if (actor.tileCount === 1) {
+          showAISpeech(actor.id, pickAIDialogue('ai_one_left', lang));
+        } else if (played >= 4) {
+          showAISpeech(actor.id, pickAIDialogue('ai_big_play', lang));
+        } else {
+          showAISpeech(actor.id, pickAIDialogue('ai_play', lang));
+        }
+      }
+
+      // 1 tile left alert!
+      if (actor && actor.tileCount === 1 && state.status === 'playing') {
+        if (played < 4) {
+          showComboBanner(t.oneTileAlert, `${actor.avatar} ${actor.name}`);
+          voiceFX.speak(t.voiceOneLeft, lang);
+        }
+      }
+    } else if (act.type === 'draw' && actor?.isAI) {
+      if (Math.random() < 0.75) {
+        showAISpeech(actor.id, pickAIDialogue('ai_draw', lang));
+      }
+    }
+  }, [state.lastAction, state.players, state.myPlayerId, state.status, lang, t]);
+
+  // Announce "Your turn!" softly when turn switches to human (skip if a bigger celebration just spoke)
+  useEffect(() => {
+    if (isMyTurn && state.turnNumber > 1) {
+      const playedBigJustNow =
+        state.lastAction?.type === 'play' && (state.lastAction.tilesPlayed ?? 0) >= 4;
+      if (!playedBigJustNow) {
+        const timer = setTimeout(() => {
+          voiceFX.speak(t.voiceYourTurn, lang);
+        }, 300);
+        return () => clearTimeout(timer);
+      }
+    }
+  }, [isMyTurn, state.turnNumber, state.lastAction, lang, t.voiceYourTurn]);
 
   // Countdown timer display
   useEffect(() => {
@@ -378,6 +476,8 @@ export const GameBoard: React.FC<GameBoardProps> = ({
       soundFX.celebrate();
       setCelebrating(true);
       setFeedback({ type: 'info', text: t.meldCelebrate });
+      showComboBanner('🎉 ' + t.melded + '!', t.meldCelebrate);
+      voiceFX.speak(t.voiceMeld, lang);
       setTimeout(() => setCelebrating(false), 2400);
     } else {
       soundFX.place();
@@ -399,6 +499,13 @@ export const GameBoard: React.FC<GameBoardProps> = ({
   return (
     <div className="game-shell">
       <ConfettiOverlay active={celebrating} />
+
+      {comboBanner && (
+        <div key={comboBanner.id} className="combo-banner" role="status">
+          <div className="combo-banner-title">{comboBanner.title}</div>
+          <div className="combo-banner-sub">{comboBanner.sub}</div>
+        </div>
+      )}
 
       {/* Floating Emoji Reactions Layer */}
       <div className="floating-emoji-layer" aria-live="polite">
@@ -429,6 +536,11 @@ export const GameBoard: React.FC<GameBoardProps> = ({
             >
               {isTurn && (p.isAI || isDisconnectedHuman) && (
                 <span className="thinking-bubble">{t.aiThinking}</span>
+              )}
+              {aiSpeeches[p.id] && (
+                <span key={aiSpeeches[p.id].id} className="ai-speech-bubble">
+                  {aiSpeeches[p.id].text}
+                </span>
               )}
               <div className="seat-avatar">{p.avatar || (p.isAI ? '🐼' : '🐰')}</div>
               <div className="seat-meta">

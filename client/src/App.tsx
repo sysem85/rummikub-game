@@ -17,6 +17,7 @@ import { Lang, translations } from './i18n';
 import { realtime } from './realtime';
 import { LocalSinglePlayerGame } from './utils/localGame';
 import { soundFX } from './utils/sound';
+import { voiceFX } from './utils/voice';
 
 interface FloatingEmojiItem extends EmojiReactionEvent {
   leftPercent: number;
@@ -27,6 +28,7 @@ export const App: React.FC = () => {
     () => (localStorage.getItem('rummikub_lang') as Lang) || 'zh'
   );
   const [soundOn, setSoundOn] = useState<boolean>(() => soundFX.enabled);
+  const [voiceOn, setVoiceOn] = useState<boolean>(() => voiceFX.enabled);
   const [mode, setMode] = useState<'lobby' | 'solo' | 'online'>('lobby');
   const [gameState, setGameState] = useState<GameStateSnapshot | null>(null);
   const [floatingEmojis, setFloatingEmojis] = useState<FloatingEmojiItem[]>([]);
@@ -64,6 +66,13 @@ export const App: React.FC = () => {
     setSoundOn(next);
     soundFX.setEnabled(next);
     if (next) soundFX.pop();
+  };
+
+  const toggleVoice = () => {
+    const next = !voiceOn;
+    setVoiceOn(next);
+    voiceFX.setEnabled(next);
+    if (next) voiceFX.speak(t.voiceYourTurn, lang);
   };
 
   useEffect(() => {
@@ -297,9 +306,16 @@ export const App: React.FC = () => {
           <button
             className="btn btn-secondary btn-sm"
             onClick={toggleSound}
-            title={soundOn ? 'Mute' : 'Unmute'}
+            title={soundOn ? 'Mute SFX' : 'Unmute SFX'}
           >
             {soundOn ? '🔊' : '🔇'}
+          </button>
+          <button
+            className="btn btn-secondary btn-sm"
+            onClick={toggleVoice}
+            title={voiceOn ? t.voiceOnTitle : t.voiceOffTitle}
+          >
+            {voiceOn ? '🗣️' : '🔕'}
           </button>
           <button className="btn btn-secondary btn-sm" onClick={() => setShowRules(true)}>
             📖 {t.rulesBtn}
