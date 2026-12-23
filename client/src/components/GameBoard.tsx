@@ -5,6 +5,7 @@ import {
   INITIAL_MELD_MIN_POINTS,
   Tile,
   TileSet,
+  computeAIMove,
   createSetId,
   findHintMove,
   sortHandByColor,
@@ -57,14 +58,21 @@ export const GameBoard: React.FC<GameBoardProps> = ({
   const [drawnTileIds, setDrawnTileIds] = useState<Set<string>>(new Set());
   const prevServerTableIdsRef = useRef<Set<string>>(new Set());
   const prevServerHandIdsRef = useRef<Set<string>>(new Set());
+  const syncedTurnKeyRef = useRef<string>('');
 
   const initialHandIdSet = useMemo(
     () => new Set(state.myHand.map((tile) => tile.id)),
     [state.myHand]
   );
 
-  // Sync draft & detect newly played / newly drawn tiles for animations
+  // Sync draft ONLY when turn/round/room actually changes (prevents mid-turn wipe on reconnect broadcasts)
   useEffect(() => {
+    const turnKey = `${state.roomCode}-${state.status}-${state.turnNumber}-${state.currentTurnIndex}`;
+    if (syncedTurnKeyRef.current === turnKey) {
+      return;
+    }
+    syncedTurnKeyRef.current = turnKey;
+
     const curTableIds = new Set(state.table.flatMap((s) => s.tiles.map((tile) => tile.id)));
     const curHandIds = new Set(state.myHand.map((tile) => tile.id));
 
@@ -100,7 +108,7 @@ export const GameBoard: React.FC<GameBoardProps> = ({
     setDraftHand([...state.myHand]);
     setSelectedIds([]);
     setFeedback(null);
-  }, [state.turnNumber, state.table, state.myHand]);
+  }, [state.roomCode, state.status, state.turnNumber, state.currentTurnIndex, state.table, state.myHand]);
 
   // Trigger confetti & fanfare on victory
   useEffect(() => {
@@ -131,6 +139,19 @@ export const GameBoard: React.FC<GameBoardProps> = ({
     if (!isMyTurn || !me) return null;
     return validateTurnCommit(state.table, state.myHand, draftTable, draftHand, me.hasInitialMeld);
   }, [isMyTurn, me, state.table, state.myHand, draftTable, draftHand]);
+
+  // Live sum of valid newly-placed sets from hand (shown even while another set is still incomplete)
+  const liveMeldPoints = useMemo(() => {
+    if (!isMyTurn || !me || me.hasInitialMeld) return null;
+    let total = 0;
+    for (const s of draftTable) {
+      if (s.tiles.length > 0 && s.tiles.every((tile) => initialHandIdSet.has(tile.id))) {
+        const res = validateSet(s.tiles);
+        if (res.valid) total += res.points;
+      }
+    }
+    return total;
+  }, [isMyTurn, me, draftTable, initialHandIdSet]);
 
   const hasChanges = useMemo(() => {
     return draftHand.length !== state.myHand.length || draftTable.length !== state.table.length;
@@ -192,6 +213,30 @@ export const GameBoard: React.FC<GameBoardProps> = ({
     const { moved, nextTable, nextHand } = extractTiles(ids, draftTable, draftHand);
     if (moved.length === 0) return;
     const check = validateSet(moved);
+
+    // If user selected 6+ tiles at once on mobile (e.g. 2 sets together), auto-split them if cleanly partitionable!
+    if (!check.valid && moved.length >= 6) {
+      const splitAttempt = computeAIMove([], moved, true, 'medium');
+      if (
+        splitAttempt.action === 'play' &&
+        splitAttempt.newTable &&
+        splitAttempt.newHand &&
+        splitAttempt.newHand.length === 0
+      ) {
+        const splitSets = splitAttempt.newTable.map((s) => ({
+          id: createSetId('ui'),
+          tiles: s.tiles,
+        }));
+        setDraftTable([...nextTable, ...splitSets]);
+        setDraftHand(nextHand);
+        setSelectedIds([]);
+        setFeedback({ type: 'info', text: t.autoSplitHint });
+        soundFX.place();
+        triggerLocalPop(moved.map((m) => m.id));
+        return;
+      }
+    }
+
     const ordered = check.valid && check.normalizedTiles ? check.normalizedTiles : moved;
     setDraftTable([...nextTable, { id: createSetId('ui'), tiles: ordered }]);
     setDraftHand(nextHand);
@@ -315,7 +360,11 @@ export const GameBoard: React.FC<GameBoardProps> = ({
     if (!validation.valid) {
       soundFX.error();
       const code = validation.errorCode;
-      const msg = (code && t.errors[code as keyof typeof t.errors]) || t.errors.INVALID_SET;
+      let msg: string = (code && t.errors[code as keyof typeof t.errors]) || t.errors.INVALID_SET;
+      if (code === 'INITIAL_MELD_UNDER_30' && typeof validation.meldPoints === 'number') {
+        const diff = INITIAL_MELD_MIN_POINTS - validation.meldPoints;
+        msg = `${msg} (${validation.meldPoints} / ${INITIAL_MELD_MIN_POINTS}, ${t.meldNeedMore} ${diff} ${t.pointsUnit})`;
+      }
       setFeedback({ type: 'error', text: msg });
       return;
     }
@@ -414,13 +463,13 @@ export const GameBoard: React.FC<GameBoardProps> = ({
               {me.hasInitialMeld ? `🔓 ${t.melded}` : `🔒 ${t.notMelded}`}
             </span>
           )}
-          {isMyTurn && me && !me.hasInitialMeld && typeof validation?.meldPoints === 'number' && (
+          {isMyTurn && me && !me.hasInitialMeld && liveMeldPoints !== null && liveMeldPoints > 0 && (
             <span
               className={`status-pill ${
-                validation.meldPoints >= INITIAL_MELD_MIN_POINTS ? 'ok' : 'warn'
+                liveMeldPoints >= INITIAL_MELD_MIN_POINTS ? 'ok' : 'warn'
               }`}
             >
-              ⭐ {t.meldProgress}: {validation.meldPoints} / {INITIAL_MELD_MIN_POINTS}
+              ⭐ {t.meldProgress}: {liveMeldPoints} / {INITIAL_MELD_MIN_POINTS}
             </span>
           )}
         </div>
@@ -645,8 +694,8 @@ export const GameBoard: React.FC<GameBoardProps> = ({
               🃏 {state.poolCount > 0 ? t.drawTile : t.passTurn}
             </button>
             <button
-              className="btn btn-success"
-              disabled={!isMyTurn || !validation?.valid}
+              className={`btn ${validation?.valid ? 'btn-success' : 'btn-secondary'}`}
+              disabled={!isMyTurn || !hasChanges}
               onClick={handleConfirmPlay}
             >
               🚀 {t.endTurn}

@@ -199,8 +199,12 @@ export function validateRun(tiles: Tile[]): SetValidationResult {
 export function validateSet(tiles: Tile[]): SetValidationResult {
   if (tiles.length < 3) return { valid: false, points: 0 };
   const runRes = validateRun(tiles);
+  const groupRes = validateGroup(tiles);
+  if (runRes.valid && groupRes.valid) {
+    return groupRes.points > runRes.points ? groupRes : runRes;
+  }
   if (runRes.valid) return runRes;
-  return validateGroup(tiles);
+  return groupRes;
 }
 
 export function getSetSignature(tiles: Tile[]): string {
